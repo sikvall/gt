@@ -1,0 +1,303 @@
+#!/bin/sh
+# ==============================================================================
+# configure - Standalone GNU-compliant configuration script for gt
+#
+# Generates Makefile from Makefile.in conforming to GNU Coding Standards.
+# Fully POSIX /bin/sh compliant, portable across all major Linux distributions
+# (Ubuntu 20.04+, Debian 10+, RHEL/CentOS 8+, Fedora, Arch, openSUSE) back to 2020.
+# ==============================================================================
+
+set -e
+
+PACKAGE_NAME="gt"
+PACKAGE_VERSION="0.1.0"
+PACKAGE_STRING="gt 0.1.0 (unrel)"
+
+# Default GNU path defaults
+prefix="/usr/local"
+exec_prefix='${prefix}'
+bindir='${exec_prefix}/bin'
+mandir='${datarootdir}/man'
+datarootdir='${prefix}/share'
+localedir='${datarootdir}/locale'
+sysconfdir='${prefix}/etc'
+
+# User overridable variables
+USER_CC="${CC}"
+USER_CFLAGS="${CFLAGS}"
+USER_LDFLAGS="${LDFLAGS}"
+
+print_help() {
+    cat << EOF
+Configuration of ${PACKAGE_NAME} ${PACKAGE_VERSION}:
+
+Usage: ./configure [OPTION]... [VAR=VALUE]...
+
+To assign environment variables (e.g., CC, CFLAGS...), specify them as
+VAR=VALUE.  See below for descriptions of some of the useful variables.
+
+Defaults for the options are specified in brackets.
+
+Configuration:
+  -h, --help              display this help and exit
+  -V, --version           display version information and exit
+
+Installation directories:
+  --prefix=PREFIX         install architecture-independent files in PREFIX
+                          [/usr/local]
+  --exec-prefix=EPREFIX   install architecture-dependent files in EPREFIX
+                          [PREFIX]
+
+Fine tuning of the installation directories:
+  --bindir=DIR            user executables [EPREFIX/bin]
+  --datarootdir=DIR       read-only arch.-independent data root [PREFIX/share]
+  --mandir=DIR            man documentation [DATAROOTDIR/man]
+  --localedir=DIR         locale-dependent data [DATAROOTDIR/locale]
+  --sysconfdir=DIR        read-only single-machine data [PREFIX/etc]
+
+Some influential environment variables:
+  CC                      C compiler command
+  CFLAGS                  C compiler flags
+  LDFLAGS                 linker flags, e.g. -L<lib dir> if you have libraries
+                          in a nonstandard directory
+  PKG_CONFIG              path to pkg-config utility
+
+EOF
+    exit 0
+}
+
+print_version() {
+    echo "${PACKAGE_STRING}"
+    exit 0
+}
+
+# Parse command line options
+for arg do
+    case "$arg" in
+        --help | -h)
+            print_help
+            ;;
+        --version | -V)
+            print_version
+            ;;
+        --prefix=*)
+            prefix=$(echo "$arg" | sed 's/--prefix=//')
+            ;;
+        --exec-prefix=*)
+            exec_prefix=$(echo "$arg" | sed 's/--exec-prefix=//')
+            ;;
+        --bindir=*)
+            bindir=$(echo "$arg" | sed 's/--bindir=//')
+            ;;
+        --mandir=*)
+            mandir=$(echo "$arg" | sed 's/--mandir=//')
+            ;;
+        --localedir=*)
+            localedir=$(echo "$arg" | sed 's/--localedir=//')
+            ;;
+        --datarootdir=*)
+            datarootdir=$(echo "$arg" | sed 's/--datarootdir=//')
+            ;;
+        --sysconfdir=*)
+            sysconfdir=$(echo "$arg" | sed 's/--sysconfdir=//')
+            ;;
+        CC=*)
+            USER_CC=$(echo "$arg" | sed 's/CC=//')
+            ;;
+        CFLAGS=*)
+            USER_CFLAGS=$(echo "$arg" | sed 's/CFLAGS=//')
+            ;;
+        LDFLAGS=*)
+            USER_LDFLAGS=$(echo "$arg" | sed 's/LDFLAGS=//')
+            ;;
+        PKG_CONFIG=*)
+            PKG_CONFIG=$(echo "$arg" | sed 's/PKG_CONFIG=//')
+            ;;
+        *)
+            echo "configure: warning: unrecognized option: $arg" >&2
+            ;;
+    esac
+done
+
+echo "checking for ${PACKAGE_STRING} configuration..."
+rm -f config.log config.status
+touch config.log
+
+log() {
+    echo "$@" >> config.log
+}
+
+log "Configuring ${PACKAGE_STRING}"
+log "Invoked with: $0 $@"
+
+# 1. Check for C Compiler
+printf "checking for C compiler... "
+if [ -n "$USER_CC" ]; then
+    CC="$USER_CC"
+elif command -v gcc >/dev/null 2>&1; then
+    CC="gcc"
+elif command -v clang >/dev/null 2>&1; then
+    CC="clang"
+elif command -v cc >/dev/null 2>&1; then
+    CC="cc"
+else
+    echo "no"
+    echo "configure: error: no acceptable C compiler found in \$PATH" >&2
+    exit 1
+fi
+echo "$CC"
+log "Found C compiler: $CC"
+
+# 2. Check compiler sanity
+printf "checking whether the C compiler works... "
+TMP_C="/tmp/gt_conf_$$.c"
+TMP_O="/tmp/gt_conf_$$.out"
+cat << 'EOF' > "$TMP_C"
+int main(void) { return 0; }
+EOF
+
+if $CC "$TMP_C" -o "$TMP_O" >> config.log 2>&1; then
+    echo "yes"
+    rm -f "$TMP_C" "$TMP_O"
+else
+    echo "no"
+    echo "configure: error: C compiler cannot create executables. Check config.log." >&2
+    rm -f "$TMP_C" "$TMP_O"
+    exit 1
+fi
+
+# 3. Check for pkg-config
+printf "checking for pkg-config... "
+PKG_CONFIG=${PKG_CONFIG:-pkg-config}
+if command -v "$PKG_CONFIG" >/dev/null 2>&1; then
+    echo "$PKG_CONFIG"
+    log "Found pkg-config: $PKG_CONFIG"
+    HAS_PKG_CONFIG=yes
+else
+    echo "no"
+    log "pkg-config not found"
+    HAS_PKG_CONFIG=no
+fi
+
+# 4. Check for ncursesw (wide-character curses)
+printf "checking for ncursesw... "
+NCURSES_CFLAGS=""
+NCURSES_LIBS=""
+
+if [ "$HAS_PKG_CONFIG" = "yes" ] && "$PKG_CONFIG" --exists ncursesw >/dev/null 2>&1; then
+    NCURSES_CFLAGS=$("$PKG_CONFIG" --cflags ncursesw)
+    NCURSES_LIBS=$("$PKG_CONFIG" --libs ncursesw)
+    echo "yes (via pkg-config)"
+    log "ncursesw cflags: $NCURSES_CFLAGS"
+    log "ncursesw libs: $NCURSES_LIBS"
+else
+    # Direct probe test
+    cat << 'EOF' > "$TMP_C"
+#include <curses.h>
+int main(void) { initscr(); endwin(); return 0; }
+EOF
+    if $CC "$TMP_C" -lncursesw -ltinfo -o "$TMP_O" >> config.log 2>&1; then
+        NCURSES_LIBS="-lncursesw -ltinfo"
+        echo "yes (-lncursesw -ltinfo)"
+    elif $CC "$TMP_C" -lncursesw -o "$TMP_O" >> config.log 2>&1; then
+        NCURSES_LIBS="-lncursesw"
+        echo "yes (-lncursesw)"
+    elif $CC "$TMP_C" -lncurses -o "$TMP_O" >> config.log 2>&1; then
+        NCURSES_LIBS="-lncurses"
+        echo "yes (-lncurses fallback)"
+    else
+        echo "no"
+        echo "configure: error: libncursesw is required to build gt. Please install libncursesw5-dev or ncurses-devel." >&2
+        rm -f "$TMP_C" "$TMP_O"
+        exit 1
+    fi
+    rm -f "$TMP_C" "$TMP_O"
+fi
+
+# 5. Check for GPG binary
+printf "checking for gpg binary... "
+if command -v gpg >/dev/null 2>&1; then
+    GPG_PATH=$(command -v gpg)
+    echo "$GPG_PATH"
+    log "Found gpg: $GPG_PATH"
+elif command -v gpg2 >/dev/null 2>&1; then
+    GPG_PATH=$(command -v gpg2)
+    echo "$GPG_PATH"
+    log "Found gpg2: $GPG_PATH"
+else
+    echo "not found (warning)"
+    log "gpg binary not found on PATH"
+    echo "configure: warning: gpg executable was not found on PATH. Runtime crypto operations will require gpg."
+fi
+
+# 6. Assemble CFLAGS and LDFLAGS
+BASE_CFLAGS="-Wall -Wextra -std=c11 -pedantic -O2 -Isrc"
+
+case "$NCURSES_CFLAGS" in
+    *_XOPEN_SOURCE*) ;;
+    *) BASE_CFLAGS="$BASE_CFLAGS -D_XOPEN_SOURCE=700" ;;
+esac
+
+case "$NCURSES_CFLAGS" in
+    *_DEFAULT_SOURCE*) ;;
+    *) BASE_CFLAGS="$BASE_CFLAGS -D_DEFAULT_SOURCE" ;;
+esac
+if [ -n "$NCURSES_CFLAGS" ]; then
+    BASE_CFLAGS="$BASE_CFLAGS $NCURSES_CFLAGS"
+fi
+
+if [ -n "$USER_CFLAGS" ]; then
+    FINAL_CFLAGS="$USER_CFLAGS $BASE_CFLAGS"
+else
+    FINAL_CFLAGS="$BASE_CFLAGS"
+fi
+
+if [ -n "$USER_LDFLAGS" ]; then
+    FINAL_LDFLAGS="$USER_LDFLAGS $NCURSES_LIBS"
+else
+    FINAL_LDFLAGS="$NCURSES_LIBS"
+fi
+
+# 7. Substitute into Makefile
+printf "creating Makefile... "
+if [ ! -f "Makefile.in" ]; then
+    echo "error"
+    echo "configure: error: Makefile.in template missing!" >&2
+    exit 1
+fi
+
+sed -e "s|@PACKAGE_NAME@|${PACKAGE_NAME}|g" \
+    -e "s|@PACKAGE_VERSION@|${PACKAGE_VERSION}|g" \
+    -e "s|@prefix@|${prefix}|g" \
+    -e "s|@exec_prefix@|${exec_prefix}|g" \
+    -e "s|@bindir@|${bindir}|g" \
+    -e "s|@mandir@|${mandir}|g" \
+    -e "s|@localedir@|${localedir}|g" \
+    -e "s|@datarootdir@|${datarootdir}|g" \
+    -e "s|@CC@|${CC}|g" \
+    -e "s|@CFLAGS@|${FINAL_CFLAGS}|g" \
+    -e "s|@LDFLAGS@|${FINAL_LDFLAGS}|g" \
+    Makefile.in > Makefile
+
+echo "done"
+
+# Create config.status
+cat << EOF > config.status
+#!/bin/sh
+# Generated by configure for ${PACKAGE_STRING}
+exec ./configure "\$@"
+EOF
+chmod +x config.status
+
+echo ""
+echo "===================================================================="
+echo "  Configuration Summary for ${PACKAGE_STRING}"
+echo "===================================================================="
+echo "  C Compiler   : ${CC}"
+echo "  CFLAGS       : ${FINAL_CFLAGS}"
+echo "  LDFLAGS      : ${FINAL_LDFLAGS}"
+echo "  Install Prefix: ${prefix}"
+echo "  Binary Dir   : ${bindir}"
+echo "===================================================================="
+echo "Now type 'make' to build ${PACKAGE_NAME}."
+echo ""

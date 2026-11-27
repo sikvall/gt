@@ -1,0 +1,6 @@
+# List of source files containing translatable strings for GNU gettext
+src/main.c
+src/ui/colors.c
+src/ui/layout.c
+src/ui/menu.c
+src/ui/status.c

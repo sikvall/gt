@@ -1,0 +1,24 @@
+# Binaries and build outputs
+bin/*
+!bin/.gitkeep
+
+# Object and dependency files
+*.o
+*.d
+
+# Configuration artifacts
+config.log
+config.status
+
+# Distribution output archives
+dist/*.tar.gz
+dist/*.tar.xz
+dist/*.zip
+dist/*.deb
+dist/*.rpm
+
+# Editor and temporary files
+*~
+*.swp
+*.core
+.DS_Store

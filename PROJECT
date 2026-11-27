@@ -1,0 +1,162 @@
+# Project Overview & Purpose
+
+The purpose of this project is to build a modern, intuitive Text User Interface (TUI) for GPG (GNU Privacy Guard) to make cryptographic workflows simpler, faster, and less error-prone than standard command-line usage.
+
+In addition to easing day-to-day operations, **a core objective of `gt` is educational**: to teach the user how to master GPG on the command line. For any action performed in the TUI (such as listing keys, encrypting, decrypting, importing, or editing trust), `gt` can display and log the exact `gpg` command-line invocation that produces those results.
+
+---
+
+## Developer & AI Context / Continuity Notes
+
+> **Notice for Future Agents & Contributors:**
+> - **Build System & Portability**:
+>   - Standard GNU `./configure` script + `Makefile.in` -> `Makefile`.
+>   - Broad compatibility: Must compile cleanly on all major Linux distributions (Ubuntu 20.04+, Debian 10+, RHEL/CentOS 8+, Fedora, Arch, openSUSE) dating back to at least 2020.
+>   - Targets: `all`, `install`, `uninstall`, `clean`, `distclean`, `check`, `dist`.
+> - **Keybinding Architecture**:
+>   - **F9** (or **Ctrl+T**): Toggle / activate Top Menu Bar.
+>   - **F10** & **F12** (or **Ctrl+Q**, **Alt+X**): Quit application.
+>   - **F11**: **RESERVED** — Never bind F11 because it is widely bound to toggle window fullscreen in Linux desktop environments (GNOME, XFCE, KDE, Sway).
+>   - **F1** (or **Ctrl+G**): Open Help / Shortcut reference.
+>   - **Byobu / Terminal Multiplexer Rule**: Every function key (F-key) MUST have a corresponding **Ctrl-key alternative** so users inside Byobu, tmux, or screen can operate the TUI without multiplexer key conflicts.
+>   - **Direct Menu Access**: `ALT + First Letter` opens the specific menu directly (e.g. `Alt+F` for File, `Alt+S` for Settings).
+>   - **Strict Menu Letter Rule**: No two menus may start with the same first letter:
+>     - **F**ile (`Alt+F`)
+>     - **E**dit (`Alt+E`)
+>     - **K**eys (`Alt+K`)
+>     - **C**rypto (`Alt+C`)
+>     - **S**ettings (`Alt+S`)
+>     - **H**elp (`Alt+H`)
+> - **UI Design & Color Scheme**:
+>   - **Borland-Inspired Theme**: Classic Turbo Vision style aesthetics. Blue desktop background, white/cyan menu and status bars with black text, highlighted red/yellow hotkeys, and blue inverted selection bars.
+>   - **Top Menu Bar**: Displays application name and version (e.g., `gt 0.1.0 (unrel)`) on the left, followed by top-level menus.
+>   - **Bottom Status Line**: Dedicated bottom row (`LINES - 1`) displaying the result/status of the last operation, alongside keyboard hints when space permits.
+>   - **Scalability & Geometry**:
+>     - Baseline full-featured terminal resolution is **80x24**.
+>     - Under 80x24, degraded mode activates: secondary panes and hints are hidden or collapsed to preserve core operability.
+> - **Coding Style & Structure**:
+>   - Keep source code modular with clear separation of concerns (CLI builder, parser, process runner, UI views, data models).
+>   - Every source file (`.c` and `.h`) must begin with a comprehensive **Doxygen file header block** (`@file`, `@brief`, `@author`, `@date`).
+>   - All functions, structs, enums, macros, and public interfaces must have Doxygen docblocks (`@param`, `@return`, `@brief`, etc.).
+>   - Be **liberal with comments** throughout function implementations to clarify algorithmic intent, pipe handling, and memory lifecycle.
+>   - Adhere to clean C11 standards and defensive programming principles.
+> - **Git Commits**: The repository owner (Anders) handles committing and pushing. Always provide concise, conventional commit message suggestions when milestones, changes, or logical chunks are completed.
+> - **Changelog**: Keep [CHANGELOG](file:///home/anders/gt/CHANGELOG) up-to-date with every functional change, addition, or fix under `[Unreleased]`.
+> - **Versioning**: Versioning is tracked in [src/version.h](file:///home/anders/gt/src/version.h). When instructed to bump patch, minor, or major versions, update the macros in `src/version.h` and cut a new section in `CHANGELOG`.
+
+---
+
+## Core Capabilities & Feature Goals
+
+1. **Key Management**:
+   - Browse and search public and secret keys.
+   - Display key details: Fingerprint, Key ID, User IDs, creation/expiry dates, trust level, subkeys, and capabilities (`[C]`, `[S]`, `[E]`, `[A]`).
+   - Generate new GPG keypairs with customizable parameters.
+   - Change trust levels and manage expiry.
+
+2. **Command Preview & Educational Mode**:
+   - Display the real-time equivalent command (e.g., `gpg --batch --status-fd 2 --encrypt -r <key_id> ...`).
+   - Enable users to copy the command line to their system clipboard or export it as a shell script/snippet.
+
+3. **Import & Export**:
+   - Import keys from local files, clipboard, or keyservers.
+   - Export public keys (armored ASCII) or secret keys safely to files or clipboard.
+
+4. **Encryption & Decryption**:
+   - Encrypt arbitrary text or files for one or multiple recipient public keys.
+   - Symmetric encryption (passphrase-based) option.
+   - Decrypt messages and files, showing signature verification status and signer identity.
+
+5. **Integrated Notepad Editor**:
+   - Simple built-in text editor to draft, view, and manipulate text in-app.
+   - Direct "Encrypt & Save" workflow: compose text -> select recipient(s) -> save encrypted output to file.
+   - Direct "Open & Decrypt" / "Copy" workflow: decrypt text into the notepad -> edit or copy out.
+
+---
+
+## Architecture & Technology Stack
+
+- **Language**: C (C11 standard).
+- **TUI Framework**: `ncursesw` (wide-character / UTF-8 enabled).
+  - Must call `setlocale(LC_ALL, "")` at startup to ensure wide characters display properly.
+- **Color Scheme**: Borland-style palette (blue desktop, light gray/cyan menus with red hotkeys).
+- **Backend Architecture**: Modular Subprocess & Parser Engine (`pipe()`, `fork()`, `execvp()`).
+- **Internationalisation & Localisation (i18n / l10n)**:
+  - Standard GNU gettext architecture via `src/i18n.h`.
+  - All user-facing strings marked with `_("...")` macro and static strings with `N_("...")`.
+  - Translation source catalogs managed under `po/` (`po/POTFILES.in`, `.po` and `.mo` files).
+  - Runtime locale binding via `i18n_init()` calling `setlocale(LC_ALL, "")`, `bindtextdomain()`, and `textdomain()`.
+  - Build system supports `--localedir=DIR` (defaults to `${prefix}/share/locale`).
+- **Build System**: GNU `./configure` + `Makefile.in` -> `Makefile` with standard targets.
+
+---
+
+## Keyboard Navigation Reference
+
+| Function | Primary F-Key | Byobu/Multiplexer Alternative | Description |
+| :--- | :--- | :--- | :--- |
+| **Menu Bar** | `F9` | `Ctrl+T` | Toggle / activate top menu bar |
+| **Quit** | `F10` or `F12` | `Ctrl+Q` or `Alt+X` | Exit application cleanly |
+| **Fullscreen** | `F11` | *(Reserved)* | **Ignored** by `gt` (reserved for window managers) |
+| **Help** | `F1` | `Ctrl+G` | View shortcuts and command reference |
+| **Direct Menus**| - | `Alt+<Letter>` | Direct dropdown (`Alt+F`, `Alt+E`, `Alt+K`, `Alt+C`, `Alt+S`, `Alt+H`) |
+
+---
+
+## Directory Structure
+
+```text
+gt/
+├── bin/          # Compiled executable binaries (git-ignored except .gitkeep)
+├── dist/         # Packaging scripts, tarball specs, release bundles
+├── lib/          # Bundled third-party libraries or vendored dependencies
+├── src/          # C source files (.c) and headers (.h)
+│   ├── version.h # Project version and build metadata
+│   ├── ui/       # TUI layout, colors, menu, and widgets
+│   ├── ...       # Modular engine, parser, models, and crypto operations
+├── configure     # Portable POSIX GNU configure script
+├── Makefile.in   # Template for Makefile generation
+├── Makefile      # Generated or standalone build targets
+├── .gitignore    # Build artifact and temporary file exclusions
+├── CHANGELOG     # Keep a Changelog format tracking project history
+├── PROJECT       # This file: specifications, developer notes, and roadmap
+└── README        # User-facing summary and build guide
+```
+
+---
+
+## Implementation Roadmap
+
+- [x] **Milestone 0: Project Inception & Structure**
+  - Define architecture and directory layout (`bin/`, `src/`, `lib/`, `dist/`).
+  - Create `src/version.h`, `PROJECT`, `README`, `CHANGELOG`, and `.gitignore`.
+  - Document Doxygen commenting and educational CLI design principles.
+- [x] **Milestone 1: Build System & Core TUI Shell**
+  - Implement GNU `./configure` and `Makefile.in` (compatible back to 2020 Linux distros).
+  - Setup main application loop in `src/main.c`.
+  - Initialize `ncursesw` with Borland color scheme, UTF-8 locale, and window resizing handling (`KEY_RESIZE`).
+  - Top menu bar with application name, version, and unique first-letter menus (`File`, `Edit`, `Keys`, `Crypto`, `Settings`, `Help`).
+  - Hotkey handling for `F9`, `F10`, `F12`, and Ctrl alternatives (`Ctrl+T`, `Ctrl+Q`, `Ctrl+G`), reserving `F11`.
+  - Bottom status line displaying last operation result and layout scaling (80x24 baseline).
+- [ ] **Milestone 2: Modular GPG Subprocess & Parser Engine**
+  - Subprocess runner (`pipe`/`fork`/`execvp` with `--status-fd` and `--with-colons`).
+  - Command line string builder (for execution and UI display/teaching).
+  - Parser for `--with-colons` records (`pub`, `uid`, `sub`, `fpr`) and status lines (`NEWSIG`, `GOODSIG`, etc.).
+- [ ] **Milestone 3: Key Management UI & Command Preview**
+  - Key list view with scrolling, filtering/search, and selection.
+  - Key detail modal/dialog.
+  - Interactive "Show equivalent CLI command" view/modal.
+  - Import/export dialogs.
+- [ ] **Milestone 4: Embedded Notepad Editor & Crypto Operations**
+  - Multi-line text buffer with cursor navigation and basic editing.
+  - Encrypt/decrypt buffer actions with live CLI command preview.
+- [ ] **Milestone 5: Packaging & Distribution**
+  - Packaging scripts in `dist/` (e.g. source tarball creation, man pages).
+
+---
+
+## Current Status
+
+- **Version**: `0.1.0 (unrel)`
+- **Keybindings**: Updated to F9 (Menu), F10/F12 (Quit), F11 (Reserved), with Ctrl alternatives (`Ctrl+T`, `Ctrl+Q`, `Ctrl+G`).
+- **Build System**: GNU Configure + Make.
