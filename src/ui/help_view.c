@@ -39,11 +39,16 @@ static const char *const s_help_shortcuts[] = {
     "    Alt+E : Edit      (Cut, Copy, Paste, Clear Buffer)",
     "    Alt+K : Keys      (Public/Secret Keys, Import, Export, Generate)",
     "    Alt+C : Crypto    (Encrypt, Decrypt, Sign, Verify)",
-    "    Alt+S : Settings  (GPG Path, Keyserver, Display, Colors)",
+    "    Alt+S : Settings  (GPG Path, Keyserver, Display, Color Themes)",
     "    Alt+H : Help      (Shortcuts, Key Management, GPG CLI, About)",
+    "",
+    "  Color Themes: UEI-tema is active by default (Navy, Sun-Yellow,",
+    "  Forest Green, Amber). Open Alt+S -> C to live-preview 8 themes!",
     "",
     "  Inside active menus: Left/Right switches menus, Up/Down selects",
     "  items, Enter or highlighted letter executes, Esc/F9 closes.",
+    "  Mouse Support: Click any top-bar menu title to open its dropdown,",
+    "  click any dropdown item to execute it, or click outside to close.",
     "",
     "=== SCREEN LAYOUT & SCALING (80x24 BASELINE) ===",
     "",
@@ -63,28 +68,36 @@ static const char *const s_help_shortcuts[] = {
 /* Topic 2: Key Management System & File Dialog                              */
 /* ========================================================================= */
 static const char *const s_help_key_mgmt[] = {
-    "=== KEY MANAGEMENT SYSTEM ===",
+    "=== KEY LISTING, NAVIGATION & MULTI-SELECTION ===",
     "",
     "  Open via Alt+K -> 'List Public Keys' or 'List Secret Keys'.",
-    "  Use Up/Down arrows to select a key. The bottom inspector shows",
-    "  the primary Fingerprint, Algorithm/Bits, Capabilities, & Subkeys.",
+    "    Up / Down / j / k : Move highlight cursor across keys.",
+    "    PgUp / PgDn       : Scroll key list by page (Home/End for ends).",
+    "    Insert (Ins)      : Toggle [*] selection on key & move down.",
+    "    Space             : Toggle [*] selection on current key.",
+    "    + / - / *         : Select all (+), Clear all (-), Invert (*).",
     "",
-    "  Key Manager Action Hotkeys:",
-    "    [C] Create  : Generate a new RSA-3072 GPG keypair (1y expiry).",
-    "                  Prompts for Real Name, Email, and Comment.",
-    "    [I] Import  : Open the File Dialog to import a public or secret",
-    "                  key file (*.asc / keyring) into your GPG keyring.",
-    "    [T] Trust   : Set Owner Trust on the selected key:",
-    "                  1=Undefined, 2=Never, 3=Marginal, 4=Full, 5=Ultimate.",
-    "    [E] Export  : Export the selected public or secret key as an",
-    "                  ASCII-armored (.asc) file via the File Dialog.",
-    "    [S] Sign    : Sign/certify the selected key with your default",
-    "                  local secret key on the keyring.",
-    "    [D] Delete  : Delete the selected key from the keyring after",
-    "                  confirming [y/N] (secret keys deleted when in sec view).",
-    "    [R] Revoke  : Generate an ASCII-armored revocation certificate",
-    "                  (<KeyID>-revoke.asc) via the File Dialog.",
-    "    [P] Preview : Open a modal showing the full latest GPG command.",
+    "  Note: Batch actions (Update, Export, Delete, Trust, Sign) operate",
+    "  on ALL [*] selected keys, or on the cursor key if none are marked.",
+    "",
+    "=== KEY MANAGER ACTIONS ===",
+    "",
+    "    [U] / Enter : Update Key Information (change key metadata):",
+    "                    1 = Add / Update User ID (Name, Email, Comment)",
+    "                    2 = Revoke a Secondary User ID",
+    "                    3 = Change Expiration Date (Key & Subkeys) [Batch]",
+    "                    4 = Change Owner Trust (1..5)              [Batch]",
+    "                    5 = Add New Subkey (encr / sign / auth)",
+    "    [E] Export  : Export selected key(s) into an ASCII-armored (.asc)",
+    "                  bundle file via the File Dialog.",
+    "    [D] / Del   : Delete selected key(s) ([y] current keyring view,",
+    "                  or [a] delete both Secret + Public keys).",
+    "    [C] Create  : Generate a new RSA-3072 GPG keypair.",
+    "    [I] Import  : Import key file (*.asc / keyring) via File Dialog.",
+    "    [T] Trust   : Set Owner Trust (1=Undef..5=Ultimate) on selection.",
+    "    [S] Sign    : Sign selected key(s) with your local secret key.",
+    "    [R] Revoke  : Generate a revocation certificate (<ID>-revoke.asc).",
+    "    [P] Preview : Open modal showing the full latest GPG command.",
     "    [Esc]       : Close Key Manager and return to desktop.",
     "",
     "=== FILE DIALOG NAVIGATION ===",
@@ -114,33 +127,31 @@ static const char *const s_help_cli_guide[] = {
     "  1. List Public / Secret Keys:",
     "     gpg --list-keys --fingerprint",
     "     gpg --list-secret-keys --fingerprint",
-    "     (gt adds --batch --with-colons --fixed-list-mode for parsing)",
     "",
     "  2. Create a New Keypair:",
-    "     Interactive : gpg --full-generate-key",
-    "     Quick CLI   : gpg --quick-generate-key \"Name <email>\" rsa3072 default 1y",
-    "     Batch mode  : gpg --batch --status-fd 3 --gen-key < params.txt",
+    "     gpg --quick-generate-key \"Name <email>\" rsa3072 default 1y",
+    "     gpg --batch --status-fd 3 --gen-key < params.txt",
     "",
-    "  3. Import a Key:",
+    "  3. Import & Batch Export Keys (Single or Multiple Selected):",
     "     gpg --import keyfile.asc",
+    "     gpg --armor --output keys.asc --export <FPR1> [<FPR2> ...]",
+    "     gpg --armor --output sec.asc --export-secret-keys <FPR1> [...]",
     "",
-    "  4. Set Owner Trust (1=Undef, 2=Never, 3=Marginal, 4=Full, 5=Ult):",
-    "     echo \"<FINGERPRINT>:5:\" | gpg --import-ownertrust",
-    "     (Interactive: gpg --edit-key <FINGERPRINT> then type 'trust')",
+    "  4. Update / Change Key Information:",
+    "     Add UID     : gpg --quick-add-uid <FPR> \"Name (Note) <email>\"",
+    "     Primary UID : gpg --quick-set-primary-uid <FPR> \"Name <email>\"",
+    "     Revoke UID  : gpg --quick-revoke-uid <FPR> \"Old <email>\"",
+    "     Set Expire  : gpg --quick-set-expire <FPR> 2y",
+    "     Subkey Exp  : gpg --quick-set-expire <FPR> 2y '*'",
+    "     Add Subkey  : gpg --quick-add-key <FPR> rsa3072 encr 1y",
     "",
-    "  5. Export Public or Secret Keys (ASCII-Armored):",
-    "     gpg --armor --output pubkey.asc --export <FINGERPRINT>",
-    "     gpg --armor --output seckey.asc --export-secret-keys <FINGERPRINT>",
+    "  5. Set Owner Trust (Single or Batch via Pipe, 1..5):",
+    "     printf \"<FPR1>:5:\\n<FPR2>:4:\\n\" | gpg --import-ownertrust",
     "",
-    "  6. Sign Another Key:",
+    "  6. Sign Keys / Delete Selected Keys / Revoke:",
     "     gpg --default-key <SIGNER_FPR> --quick-sign-key <TARGET_FPR>",
-    "     (Use --quick-lsign-key for a local, non-exportable signature)",
-    "",
-    "  7. Delete a Key:",
-    "     gpg --delete-secret-keys <FINGERPRINT>",
-    "     gpg --delete-keys <FINGERPRINT>",
-    "",
-    "  8. Create a Revocation Certificate:",
+    "     gpg --batch --yes --delete-secret-keys <FPR1> [<FPR2> ...]",
+    "     gpg --batch --yes --delete-keys <FPR1> [<FPR2> ...]",
     "     gpg --output revoke.asc --gen-revoke <FINGERPRINT>",
     "",
     "=== KEY CAPABILITY FLAGS ===",
@@ -197,30 +208,8 @@ const char *const *gt_help_get_topic_content(gt_help_topic_t topic, int *out_lin
  */
 static void draw_box_frame(int y, int x, int h, int w, const char *title)
 {
-    move(y, x);
-    addch(ACS_ULCORNER);
-    for (int i = 0; i < w - 2; i++) addch(ACS_HLINE);
-    addch(ACS_URCORNER);
-
-    for (int r = 1; r < h - 1; r++) {
-        mvaddch(y + r, x, ACS_VLINE);
-        mvaddch(y + r, x + w - 1, ACS_VLINE);
-    }
-
-    move(y + h - 1, x);
-    addch(ACS_LLCORNER);
-    for (int i = 0; i < w - 2; i++) addch(ACS_HLINE);
-    addch(ACS_LRCORNER);
-
-    if (title && title[0] != '\0') {
-        int tlen = (int)strlen(title);
-        int tx = x + (w - tlen) / 2;
-        if (tx > x) {
-            attron(A_BOLD);
-            mvprintw(y, tx, "%.*s", w - 4, title);
-            attroff(A_BOLD);
-        }
-    }
+    ui_draw_framed_box(y, x, h, w, title, true);
+    attron(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
 }
 
 void gt_help_show(gt_help_topic_t initial_topic)
@@ -282,7 +271,8 @@ void gt_help_show(gt_help_topic_t initial_topic)
             }
         }
 
-        /* Horizontal separator under tabs */
+        /* Horizontal separator under tabs in UEI forest-green */
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_BORDER));
         mvaddch(win_y + 2, win_x, ACS_LTEE);
         for (int c = 0; c < win_w - 2; c++) addch(ACS_HLINE);
         mvaddch(win_y + 2, win_x + win_w - 1, ACS_RTEE);
@@ -294,28 +284,25 @@ void gt_help_show(gt_help_topic_t initial_topic)
             if (idx < total_lines && lines[idx]) {
                 const char *ln = lines[idx];
                 bool is_heading = (strncmp(ln, "===", 3) == 0);
-                if (is_heading) {
-                    attron(A_BOLD);
-                }
+                attrset(is_heading
+                        ? (COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD)
+                        : COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
                 mvprintw(body_top + i, win_x + 2, "%.*s", text_max_w, ln);
-                if (is_heading) {
-                    attroff(A_BOLD);
-                }
             }
         }
 
         /* Bottom separator and navigation hint footer */
         int footer_y = win_y + win_h - 2;
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_BORDER));
         mvaddch(footer_y - 1, win_x, ACS_LTEE);
         for (int c = 0; c < win_w - 2; c++) addch(ACS_HLINE);
         mvaddch(footer_y - 1, win_x + win_w - 1, ACS_RTEE);
 
-        attron(A_BOLD);
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
         mvprintw(footer_y, win_x + 2,
                  "1-3/Tab/Left/Right: Topic | Up/Dn/PgUp/PgDn: Scroll (%d/%d) | Esc: Close",
                  (total_lines > 0) ? (scroll + 1) : 0, total_lines);
-        attroff(A_BOLD);
-        attroff(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
+        attrset(A_NORMAL);
 
         refresh();
 

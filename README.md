@@ -15,8 +15,8 @@ In addition to easing day-to-day operations, **a core objective of `gt` is educa
 - **Easy Import & Export**: Import keys from files or keyservers and export public/private keys with a few keystrokes.
 - **Encryption & Decryption**: Encrypt messages and files for multiple recipients; decrypt and verify signatures seamlessly.
 - **Embedded Notepad Editor**: Draft messages in a built-in text editor, encrypt them on the fly to save to disk, or open encrypted messages for decryption and copying.
-- **Full UTF-8 Support**: Wide-character handling through `ncursesw` for international character sets.
-- **Borland-Style TUI**: High-contrast, iconic Turbo Vision aesthetic with scalable layout (80x24 baseline).
+- **Full UTF-8 Support**: Wide-character display-column alignment through `ncursesw` for international character sets (`å`, `ä`, `ö`, CJK).
+- **UEI-tema Color Palette**: High-contrast 256-color **UEI-tema** aesthetic by default (Navy, Sun-Yellow, Forest Green, Amber) with live switching across 8 themes (`Settings -> Color Preferences`) and full mouse click support.
 
 ## Keyboard Shortcuts
 

@@ -106,6 +106,7 @@ typedef struct gt_key {
     bool can_sign;                       /**< Has signing capability [S] */
     bool can_certify;                    /**< Has certification capability [C] */
     bool can_authenticate;               /**< Has authentication capability [A] */
+    bool is_selected;                    /**< True if marked/selected by user (Ins/Space) */
 
     gt_uid_t *uids;                      /**< Linked list of user IDs */
     gt_subkey_t *subkeys;                /**< Linked list of subkeys */
@@ -182,5 +183,28 @@ const char *gt_trust_to_string(gt_trust_level_t trust);
  * @return Parsed trust level enum.
  */
 gt_trust_level_t gt_trust_from_code(char code);
+
+/**
+ * @brief Count how many keys in the keyring are currently marked/selected.
+ *
+ * @param[in] keyring Keyring to inspect.
+ * @return Number of keys with is_selected == true.
+ */
+int gt_keyring_selected_count(const gt_keyring_t *keyring);
+
+/**
+ * @brief Mark or unmark all keys in a keyring.
+ *
+ * @param[in,out] keyring Target keyring.
+ * @param[in] selected Selection state to apply to every key.
+ */
+void gt_keyring_set_all_selected(gt_keyring_t *keyring, bool selected);
+
+/**
+ * @brief Invert the is_selected state on every key in a keyring.
+ *
+ * @param[in,out] keyring Target keyring.
+ */
+void gt_keyring_invert_selection(gt_keyring_t *keyring);
 
 #endif /* GT_MODEL_KEY_H */

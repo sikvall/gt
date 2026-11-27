@@ -41,6 +41,7 @@ SRCS            := $(SRC_DIR)/main.c \
                    $(SRC_DIR)/gpg/gpg_cmd.c \
                    $(SRC_DIR)/gpg/gpg_parse.c \
                    $(SRC_DIR)/gpg/gpg_ops.c \
+                   $(SRC_DIR)/ui/utf8_util.c \
                    $(SRC_DIR)/ui/colors.c \
                    $(SRC_DIR)/ui/layout.c \
                    $(SRC_DIR)/ui/status.c \
@@ -57,9 +58,11 @@ TEST_SRCS       := $(TESTS_DIR)/test_main.c \
                    $(SRC_DIR)/gpg/gpg_cmd.c \
                    $(SRC_DIR)/gpg/gpg_parse.c \
                    $(SRC_DIR)/gpg/gpg_ops.c \
+                   $(SRC_DIR)/ui/utf8_util.c \
                    $(SRC_DIR)/ui/colors.c \
                    $(SRC_DIR)/ui/layout.c \
                    $(SRC_DIR)/ui/status.c \
+                   $(SRC_DIR)/ui/menu.c \
                    $(SRC_DIR)/ui/help_view.c
 
 TEST_OBJS       := $(TEST_SRCS:.c=.o)

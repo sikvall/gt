@@ -14,7 +14,12 @@ is a fast, UTF-8 aware Text User Interface (TUI) for GNU Privacy Guard
 .RB ( gpg (1)),
 built in C using
 .B ncursesw
-with a classic Borland Turbo Vision color palette.
+with the signature
+.B UEI\-tema
+256-color palette (deep navy workspace, sun-yellow text, forest-green borders,
+amber active frames, warm orange on ocean-blue selection bars, and live theme
+switching via
+.BR "Settings -> Color Preferences" ).
 .PP
 Beyond making daily GPG key management and cryptographic tasks faster and less
 error-prone, a core objective of
@@ -81,6 +86,12 @@ where function keys may already be bound, every function key has a
 or
 .B Alt
 equivalent.
+.SS Mouse Support
+In terminals supporting xterm mouse reporting, you can click any top-bar menu
+title on Row 0 to open (or close) its pull-down menu, click any enabled menu
+choice inside the dropdown to execute it immediately, click status-bar hints
+.RB ( F9:Menu ", " F10/F12:Quit ", " F1:Help ),
+or click rows and action buttons inside the Key Manager.
 .SS Global Keys
 .TP
 .BR F9 " or " Ctrl+T
@@ -111,14 +122,16 @@ and Exit.
 Cut, Copy, Paste, and Clear Buffer.
 .TP
 .BR Alt+K " \- " Keys
-List Public Keys, List Secret Keys, Search Keys, Import Key, Export Key, and
-Generate Keypair.
+List Public Keys, List Secret Keys, Search Keys, Import Key, Export Selected,
+Update Key Info, Delete Selected, and Generate Keypair.
 .TP
 .BR Alt+C " \- " Crypto
 Encrypt Message, Decrypt Message, Sign Message, and Verify Signature.
 .TP
 .BR Alt+S " \- " Settings
-GPG Executable Path, Keyserver Config, Display Options, and Color Preferences.
+GPG Executable Path, Keyserver Config, Display Options, and Color Preferences
+(live-preview switcher across UEI-tema, Turbo Pascal, Arktisk Natt, Field Day,
+Solarized Dark, Dracula, Militärradio, and Ambra CRT).
 .TP
 .BR Alt+H " \- " Help
 Keyboard Shortcuts, Key Management Help, GPG CLI Guide, and About gt.
@@ -127,20 +140,91 @@ Opening
 .B Keys -> List Public Keys
 or
 .B Keys -> List Secret Keys
-displays the interactive Key Manager table showing key type
+displays the interactive Key Manager table showing selection marker
+.RB ( [*] / "[ ]" ),
+key type
 .RB ( pub / sec ),
 Key ID, primary User ID, creation date, expiration date, and owner trust,
 accompanied by a detail pane showing the full 40-character hexadecimal
-fingerprint, algorithm, key bit length, capability flags
+fingerprint, UID count, algorithm, key bit length, capability flags
 .RB ( [E] "ncrypt, " [S] "ign, " [C] "ertify, " [A] "uthenticate),"
 and subkeys.
-.PP
-The following single-key actions are available inside the Key Manager:
+.SS Cursor Navigation & Multi-Key Selection
+Batch-capable operations automatically act on all
+.B [*]
+marked keys, or fall back to the single key under the highlight bar when no
+keys are marked:
+.TP
+.BR Up " / " Down " / " PgUp " / " PgDn " / " Home " / " End
+Move the highlight bar across listed keys.
+.TP
+.BR Insert " (" Ins )
+Toggle selection
+.RB ( [*] )
+on the current key and advance the highlight bar to the next row.
+.TP
+.B Space
+Toggle selection
+.RB ( [*] )
+on the current key without moving the cursor.
+.TP
+.BR + " / " \- " / " *
+Select all keys
+.RB ( + ),
+clear all selections
+.RB ( \- ),
+or invert the current selection
+.RB ( * ).
+.SS Key Operations
+.TP
+.BR U " or " Enter " \- Update Key Information"
+Opens the Key Update menu to modify key metadata:
+.RS
+.IP 1. 3
+.B Add / Update User ID:
+Adds a new
+.I "Name (Comment) <email>"
+User ID and optionally promotes it to the primary User ID.
+.IP 2. 3
+.B Revoke Secondary User ID:
+Revokes a chosen secondary User ID on keys with multiple identities.
+.IP 3. 3
+.B Change Expiration Date (Batch-capable):
+Updates the expiration date
+.RB ( 0 ", " 30d ", " 90d ", " 1y ", " 2y ", " YYYY\-MM\-DD )
+on the primary key and optionally all subkeys across all selected keys.
+.IP 4. 3
+.B Change Owner Trust (Batch-capable):
+Updates owner trust
+.RB ( 1 .. 5 )
+across all selected keys.
+.IP 5. 3
+.B Add New Subkey:
+Appends an encryption
+.RB ( encr ),
+signing
+.RB ( sign ),
+or authentication
+.RB ( auth )
+subkey with customizable algorithm and expiration.
+.RE
+.TP
+.B E \- Export Selected Keys
+Exports all marked keys (or the cursor key if none are marked) in ASCII-armored
+format into a single
+.I .asc
+keyring file chosen via the File Dialog.
+.TP
+.BR D " or " Delete " \- Delete Selected Keys"
+Prompts for confirmation to delete all marked keys (or the cursor key): choose
+.B [y]
+to delete from the active keyring view (public or secret) or
+.B [a]
+to delete both secret and public key material together.
 .TP
 .B C \- Create Keypair
-Prompts for Real Name, Email, and Comment, then generates a new RSA-3072
-primary and encryption subkey pair (1-year default expiration) in non-blocking
-batch mode.
+Prompts for Real Name, Email, Comment, and Expiration, then generates a new
+RSA-3072 primary and encryption subkey pair in non-blocking batch mode.
 .TP
 .B I \- Import Key
 Opens the modal File Dialog to import an existing ASCII-armored
@@ -148,27 +232,16 @@ Opens the modal File Dialog to import an existing ASCII-armored
 or binary GPG key file into your keyring.
 .TP
 .B T \- Set Owner Trust
-Prompts to assign owner trust on the selected key:
+Prompts to assign owner trust on all selected keys:
 .BR 1 " = Undefined, " 2 " = Never, " 3 " = Marginal, " 4 " = Full, " 5 " = Ultimate."
 .TP
-.B E \- Export Key
-Exports the selected public key (when viewing public keys) or secret key (when
-viewing secret keys) in ASCII-armored format to a destination chosen via the
-File Dialog.
-.TP
 .B S \- Sign Key
-Signs/certifies the selected key using your default local secret key on the
-keyring.
-.TP
-.B D \- Delete Key
-Deletes the selected public or secret key from the keyring after explicit
-.B [y/N]
-confirmation.
+Signs/certifies the selected key(s) using your default local secret key.
 .TP
 .B R \- Generate Revocation Certificate
 Prompts via the File Dialog for an output filename (defaulting to
 .IR <KeyID>\-revoke.asc )
-and generates an ASCII-armored revocation certificate for the selected key.
+and generates an ASCII-armored revocation certificate for the current key.
 .TP
 .B P \- Preview CLI Command
 Opens a multi-line modal displaying the full, unwrapped
@@ -234,10 +307,25 @@ gpg \-\-batch \-\-status\-fd 3 \-\-import keyfile.asc
 echo "<FINGERPRINT>:5:" | gpg \-\-batch \-\-status\-fd 3 \-\-import\-ownertrust
 .fi
 .TP
-.B Export public or secret key (ASCII-armored)
+.B Export one or multiple selected keys (ASCII-armored)
 .nf
-gpg \-\-batch \-\-status\-fd 3 \-\-armor \-\-output pub.asc \-\-export <FPR>
-gpg \-\-batch \-\-status\-fd 3 \-\-armor \-\-output sec.asc \-\-export\-secret\-keys <FPR>
+gpg \-\-batch \-\-status\-fd 3 \-\-armor \-\-output keys.asc \-\-export <FPR1> [<FPR2> ...]
+gpg \-\-batch \-\-status\-fd 3 \-\-pinentry\-mode loopback \-\-passphrase "" \e
+    \-\-armor \-\-output sec.asc \-\-export\-secret\-keys <FPR1> [<FPR2> ...]
+.fi
+.TP
+.B Update key information (User IDs, expiration, subkeys)
+.nf
+gpg \-\-batch \-\-pinentry\-mode loopback \-\-passphrase "" \-\-status\-fd 3 \e
+    \-\-quick\-add\-uid <FPR> "Name (Comment) <email>"
+gpg \-\-batch \-\-pinentry\-mode loopback \-\-passphrase "" \-\-status\-fd 3 \e
+    \-\-quick\-set\-primary\-uid <FPR> "Name (Comment) <email>"
+gpg \-\-batch \-\-yes \-\-pinentry\-mode loopback \-\-passphrase "" \-\-status\-fd 3 \e
+    \-\-quick\-revoke\-uid <FPR> "Old Name <old@email>"
+gpg \-\-batch \-\-pinentry\-mode loopback \-\-passphrase "" \-\-status\-fd 3 \e
+    \-\-quick\-set\-expire <FPR> 2y ['*']
+gpg \-\-batch \-\-pinentry\-mode loopback \-\-passphrase "" \-\-status\-fd 3 \e
+    \-\-quick\-add\-key <FPR> rsa3072 encr 1y
 .fi
 .TP
 .B Sign a key
@@ -245,10 +333,11 @@ gpg \-\-batch \-\-status\-fd 3 \-\-armor \-\-output sec.asc \-\-export\-secret\-
 gpg \-\-batch \-\-yes \-\-status\-fd 3 \-\-default\-key <SIGNER> \-\-quick\-sign\-key <TARGET>
 .fi
 .TP
-.B Delete secret or public key
+.B Delete one or multiple selected keys
 .nf
-gpg \-\-batch \-\-yes \-\-status\-fd 3 \-\-delete\-secret\-keys <FPR>
-gpg \-\-batch \-\-yes \-\-status\-fd 3 \-\-delete\-keys <FPR>
+gpg \-\-batch \-\-yes \-\-pinentry\-mode loopback \-\-passphrase "" \e
+    \-\-status\-fd 3 \-\-delete\-secret\-keys <FPR1> [<FPR2> ...]
+gpg \-\-batch \-\-yes \-\-status\-fd 3 \-\-delete\-keys <FPR1> [<FPR2> ...]
 .fi
 .TP
 .B Generate a revocation certificate

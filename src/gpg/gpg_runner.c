@@ -70,6 +70,10 @@ void gt_gpg_format_command(const char *const argv[], char *out_buf, size_t max_l
     size_t cur = 0;
     for (int i = 0; argv[i] != NULL; i++) {
         const char *arg = argv[i];
+        /* Redact non-empty passphrases in the displayed educational command string */
+        if (i > 0 && strcmp(argv[i - 1], "--passphrase") == 0 && arg[0] != '\0') {
+            arg = "***";
+        }
         bool needs_quotes = (strchr(arg, ' ') != NULL || strchr(arg, '\t') != NULL || arg[0] == '\0');
 
         if (i > 0 && cur + 1 < max_len) {

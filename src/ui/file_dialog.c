@@ -1,9 +1,10 @@
 /**
  * @file file_dialog.c
- * @brief Implementation of Borland-style modal file chooser dialog.
+ * @brief Implementation of UEI-styled modal file chooser dialog.
  *
  * Implements directory scanning, pattern filtering with fnmatch, scrollable
- * file list boxes, keyboard focus management, and path resolution.
+ * UTF-8 column-aligned file list boxes, keyboard and mouse navigation, and
+ * path resolution with strict per-row color pair restoration.
  *
  * @author Anders Sikvall
  * @date 2026-11-27
@@ -13,6 +14,7 @@
 #include "ui/file_dialog.h"
 #include "ui/colors.h"
 #include "ui/layout.h"
+#include "ui/utf8_util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,7 +58,8 @@ static int entry_compare(const void *a, const void *b)
     return strcasecmp(ea->name, eb->name);
 }
 
-static int scan_directory(const char *dir_path, const char *pattern, file_entry_t *entries, int max_entries)
+static int scan_directory(const char *dir_path, const char *pattern,
+                          file_entry_t *entries, int max_entries)
 {
     DIR *d = opendir(dir_path);
     if (!d) return 0;
@@ -104,6 +107,60 @@ static int scan_directory(const char *dir_path, const char *pattern, file_entry_
     return count;
 }
 
+/**
+ * @brief Enter a subdirectory or parent '..' and reload filtered file entries.
+ */
+static void enter_directory(char *current_dir, size_t dir_cap,
+                            const char *dir_name, const char *filter_pat,
+                            file_entry_t *entries, int *entry_count,
+                            int *selected_idx, int *scroll_offset)
+{
+    if (strcmp(dir_name, "..") == 0) {
+        char *slash = strrchr(current_dir, '/');
+        if (slash && slash != current_dir) {
+            *slash = '\0';
+        } else {
+            snprintf(current_dir, dir_cap, "/");
+        }
+    } else {
+        char next_dir[1024];
+        if (strcmp(current_dir, "/") == 0) {
+            snprintf(next_dir, sizeof(next_dir), "/%s", dir_name);
+        } else {
+            snprintf(next_dir, sizeof(next_dir), "%s/%s", current_dir, dir_name);
+        }
+        snprintf(current_dir, dir_cap, "%s", next_dir);
+    }
+
+    *entry_count   = scan_directory(current_dir, filter_pat, entries, MAX_ENTRIES);
+    *selected_idx  = 0;
+    *scroll_offset = 0;
+}
+
+/**
+ * @brief Build final heap-allocated path string from current_dir + input_filename.
+ */
+static char *build_result_path(const char *current_dir, const char *input_filename)
+{
+    if (!input_filename || input_filename[0] == '\0') {
+        return NULL;
+    }
+
+    char *result_path = (char *)malloc(1024);
+    if (!result_path) {
+        return NULL;
+    }
+
+    if (input_filename[0] == '/') {
+        snprintf(result_path, 1024, "%s", input_filename);
+    } else if (strcmp(current_dir, "/") == 0) {
+        snprintf(result_path, 1024, "/%s", input_filename);
+    } else {
+        snprintf(result_path, 1024, "%s/%s", current_dir, input_filename);
+    }
+    return result_path;
+}
+
 char *gt_file_dialog_show(gt_file_dialog_mode_t mode,
                           const char *title,
                           const char *filter,
@@ -142,72 +199,56 @@ char *gt_file_dialog_show(gt_file_dialog_mode_t mode,
     if (list_h < 4) list_h = 4;
 
     while (!done) {
-        /* Render dialog backdrop */
-        attron(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
-        for (int y = 0; y < win_h; y++) {
-            move(win_y + y, win_x);
-            for (int x = 0; x < win_w; x++) {
-                addch(' ');
-            }
-        }
-
-        /* Draw frame */
-        move(win_y, win_x);
-        addch(ACS_ULCORNER);
-        for (int i = 0; i < win_w - 2; i++) addch(ACS_HLINE);
-        addch(ACS_URCORNER);
-
-        for (int y = 1; y < win_h - 1; y++) {
-            mvaddch(win_y + y, win_x, ACS_VLINE);
-            mvaddch(win_y + y, win_x + win_w - 1, ACS_VLINE);
-        }
-
-        move(win_y + win_h - 1, win_x);
-        addch(ACS_LLCORNER);
-        for (int i = 0; i < win_w - 2; i++) addch(ACS_HLINE);
-        addch(ACS_LRCORNER);
-
-        /* Dialog title */
+        /* 1. Render UEI-tema framed dialog (amber/gold active border, chalk-white title) */
         char title_str[128];
-        snprintf(title_str, sizeof(title_str), " %s ", title ? title : (mode == GT_FILE_DIALOG_OPEN ? "Open File" : "Save File"));
-        int title_x = win_x + (win_w - (int)strlen(title_str)) / 2;
-        attron(A_BOLD);
-        mvaddstr(win_y, title_x, title_str);
-        attroff(A_BOLD);
+        snprintf(title_str, sizeof(title_str), " %s ",
+                 title ? title : (mode == GT_FILE_DIALOG_OPEN ? "Open File" : "Save File"));
+        ui_draw_framed_box(win_y, win_x, win_h, win_w, title_str, true);
 
-        /* Directory path line */
+        /* 2. Directory path and filter labels */
         char path_display[1024];
-        int max_path_w = win_w - 16;
+        int max_path_w = win_w - 12;
         if ((int)strlen(current_dir) > max_path_w && max_path_w > 4) {
-            snprintf(path_display, sizeof(path_display), "...%s", current_dir + strlen(current_dir) - max_path_w + 3);
+            snprintf(path_display, sizeof(path_display), "...%s",
+                     current_dir + strlen(current_dir) - max_path_w + 3);
         } else {
             snprintf(path_display, sizeof(path_display), "%s", current_dir);
         }
-        mvprintw(win_y + 1, win_x + 2, "Path: %s", path_display);
 
-        /* Filter line */
-        mvprintw(win_y + 2, win_x + 2, "Filter: [%s]", filter_pat);
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_LABEL) | A_BOLD);
+        mvaddstr(win_y + 1, win_x + 2, "Path:   ");
+        mvaddstr(win_y + 2, win_x + 2, "Filter: ");
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
+        mvaddstr(win_y + 1, win_x + 10, path_display);
+        mvprintw(win_y + 2, win_x + 10, "[%s]", filter_pat);
 
-        /* List border */
-        int list_top = win_y + 4;
+        /* 3. File list inner border (active amber when focused, forest-green otherwise) */
+        int list_top  = win_y + 4;
         int list_left = win_x + 3;
+        int list_border_attr = (focus == FOCUS_LIST)
+                               ? (COLOR_PAIR(UI_COLOR_PAIR_BORDER_ACTIVE) | A_BOLD)
+                               : COLOR_PAIR(UI_COLOR_PAIR_BORDER);
 
-        move(list_top - 1, list_left);
-        addch(ACS_ULCORNER);
-        for (int i = 0; i < list_w - 2; i++) addch(ACS_HLINE);
-        addch(ACS_URCORNER);
+        attrset(list_border_attr);
+        mvaddch(list_top - 1, list_left, ACS_ULCORNER);
+        mvhline(list_top - 1, list_left + 1, ACS_HLINE, list_w - 2);
+        mvaddch(list_top - 1, list_left + list_w - 1, ACS_URCORNER);
 
         for (int y = 0; y < list_h; y++) {
             mvaddch(list_top + y, list_left, ACS_VLINE);
             mvaddch(list_top + y, list_left + list_w - 1, ACS_VLINE);
         }
 
-        move(list_top + list_h, list_left);
-        addch(ACS_LLCORNER);
-        for (int i = 0; i < list_w - 2; i++) addch(ACS_HLINE);
-        addch(ACS_LRCORNER);
+        mvaddch(list_top + list_h, list_left, ACS_LLCORNER);
+        mvhline(list_top + list_h, list_left + 1, ACS_HLINE, list_w - 2);
+        mvaddch(list_top + list_h, list_left + list_w - 1, ACS_LRCORNER);
 
-        /* Render file list items */
+        /*
+         * 4. Render file list items.
+         * Use explicit attrset() per row so switching to UI_COLOR_PAIR_MENU_SEL
+         * on the selected bar never zeroes the color pair to COLOR_PAIR(0) on
+         * rows below the selection bar!
+         */
         for (int i = 0; i < list_h; i++) {
             int entry_idx = scroll_offset + i;
             int row_y = list_top + i;
@@ -218,99 +259,142 @@ char *gt_file_dialog_show(gt_file_dialog_mode_t mode,
                 bool is_sel = (entry_idx == selected_idx);
 
                 if (is_sel && focus == FOCUS_LIST) {
-                    attron(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD);
+                    attrset(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD);
                 } else if (is_sel) {
-                    attron(A_REVERSE);
+                    attrset(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
+                } else if (e->is_dir) {
+                    attrset(COLOR_PAIR(UI_COLOR_PAIR_TITLE));
+                } else {
+                    attrset(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
                 }
 
-                char line_buf[256];
+                char line_buf[280];
                 if (e->is_dir) {
                     snprintf(line_buf, sizeof(line_buf), " [%s]", e->name);
                 } else {
                     snprintf(line_buf, sizeof(line_buf), "  %s", e->name);
                 }
 
-                printw("%-*.*s", list_w - 2, list_w - 2, line_buf);
-
-                if (is_sel && focus == FOCUS_LIST) {
-                    attroff(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD);
-                } else if (is_sel) {
-                    attroff(A_REVERSE);
-                }
+                char col_buf[512];
+                gt_utf8_format_col(line_buf, list_w - 2, true, col_buf, sizeof(col_buf));
+                addstr(col_buf);
             } else {
-                for (int x = 0; x < list_w - 2; x++) addch(' ');
+                attrset(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
+                for (int x = 0; x < list_w - 2; x++) {
+                    addch(' ');
+                }
             }
         }
 
-        /* File name input field */
+        /* 5. File name input field */
         int input_y = list_top + list_h + 1;
-        mvprintw(input_y, win_x + 2, "File Name: ");
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_LABEL) | A_BOLD);
+        mvaddstr(input_y, win_x + 2, "File Name: ");
+
         int input_field_x = win_x + 13;
         int input_field_w = win_w - 16;
 
         if (focus == FOCUS_INPUT) {
-            attron(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL));
+            attrset(COLOR_PAIR(UI_COLOR_PAIR_FIELD_ACT) | A_BOLD);
         } else {
-            attron(A_UNDERLINE);
+            attrset(COLOR_PAIR(UI_COLOR_PAIR_WINDOW) | A_UNDERLINE);
         }
         move(input_y, input_field_x);
-        printw("%-*.*s", input_field_w, input_field_w, input_filename);
-        if (focus == FOCUS_INPUT) {
-            attroff(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL));
-        } else {
-            attroff(A_UNDERLINE);
-        }
+        char input_col[512];
+        gt_utf8_format_col(input_filename, input_field_w, true, input_col, sizeof(input_col));
+        addstr(input_col);
 
-        /* Buttons */
+        /* 6. Action Buttons */
         int btn_y = input_y + 2;
         const char *ok_label = (mode == GT_FILE_DIALOG_OPEN) ? "[ Open ]" : "[ Save ]";
         const char *cancel_label = "[ Cancel ]";
 
-        int btn_ok_x = win_x + win_w / 2 - 14;
+        int btn_ok_x     = win_x + win_w / 2 - 14;
         int btn_cancel_x = win_x + win_w / 2 + 2;
 
-        /* OK Button */
-        move(btn_y, btn_ok_x);
-        if (focus == FOCUS_BTN_OK) {
-            attron(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD);
-            addstr(ok_label);
-            attroff(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD);
-        } else {
-            addstr(ok_label);
-        }
+        attrset((focus == FOCUS_BTN_OK)
+                ? (COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD)
+                : (COLOR_PAIR(UI_COLOR_PAIR_STATUS_KEY) | A_BOLD));
+        mvaddstr(btn_y, btn_ok_x, ok_label);
 
-        /* Cancel Button */
-        move(btn_y, btn_cancel_x);
-        if (focus == FOCUS_BTN_CANCEL) {
-            attron(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD);
-            addstr(cancel_label);
-            attroff(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD);
-        } else {
-            addstr(cancel_label);
-        }
+        attrset((focus == FOCUS_BTN_CANCEL)
+                ? (COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD)
+                : COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
+        mvaddstr(btn_y, btn_cancel_x, cancel_label);
 
-        attroff(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
+        attrset(A_NORMAL);
         refresh();
 
-        /* Process user input */
+        /* 7. Process keyboard & mouse input */
         int ch = getch();
 
         if (ch == 27) {
-            /* Esc: Cancel */
             done = true;
             result_path = NULL;
             break;
         }
 
         if (ch == '\t') {
-            /* Tab: Cycle focus */
-            focus = (focus + 1) % 4;
+            focus = (dialog_focus_t)((focus + 1) % 4);
             continue;
         }
 
         if (ch == KEY_BTAB) {
-            /* Shift-Tab */
-            focus = (focus + 3) % 4;
+            focus = (dialog_focus_t)((focus + 3) % 4);
+            continue;
+        }
+
+        if (ch == KEY_MOUSE) {
+            MEVENT mev;
+            if (getmouse(&mev) == OK &&
+                (mev.bstate & (BUTTON1_CLICKED | BUTTON1_PRESSED | BUTTON1_DOUBLE_CLICKED))) {
+                /* Click inside file list */
+                if (mev.y >= list_top && mev.y < list_top + list_h &&
+                    mev.x > list_left && mev.x < list_left + list_w - 1) {
+                    int clicked = scroll_offset + (mev.y - list_top);
+                    if (clicked >= 0 && clicked < entry_count) {
+                        focus = FOCUS_LIST;
+                        selected_idx = clicked;
+                        file_entry_t *e = &entries[selected_idx];
+                        if (!e->is_dir) {
+                            snprintf(input_filename, sizeof(input_filename), "%s", e->name);
+                        }
+                        if (mev.bstate & BUTTON1_DOUBLE_CLICKED) {
+                            if (e->is_dir) {
+                                enter_directory(current_dir, sizeof(current_dir), e->name,
+                                                filter_pat, entries, &entry_count,
+                                                &selected_idx, &scroll_offset);
+                            } else {
+                                result_path = build_result_path(current_dir, input_filename);
+                                done = true;
+                            }
+                        }
+                    }
+                    continue;
+                }
+                /* Click on filename input box */
+                if (mev.y == input_y && mev.x >= input_field_x &&
+                    mev.x < input_field_x + input_field_w) {
+                    focus = FOCUS_INPUT;
+                    continue;
+                }
+                /* Click on [ Open ] / [ Save ] button */
+                if (mev.y == btn_y && mev.x >= btn_ok_x &&
+                    mev.x < btn_ok_x + (int)strlen(ok_label)) {
+                    if (input_filename[0] != '\0') {
+                        result_path = build_result_path(current_dir, input_filename);
+                        done = true;
+                    }
+                    continue;
+                }
+                /* Click on [ Cancel ] button */
+                if (mev.y == btn_y && mev.x >= btn_cancel_x &&
+                    mev.x < btn_cancel_x + (int)strlen(cancel_label)) {
+                    result_path = NULL;
+                    done = true;
+                    continue;
+                }
+            }
             continue;
         }
 
@@ -342,33 +426,26 @@ char *gt_file_dialog_show(gt_file_dialog_mode_t mode,
                     scroll_offset = selected_idx - list_h + 1;
                     if (scroll_offset < 0) scroll_offset = 0;
                     break;
+                case KEY_HOME:
+                    selected_idx = 0;
+                    scroll_offset = 0;
+                    break;
+                case KEY_END:
+                    if (entry_count > 0) {
+                        selected_idx = entry_count - 1;
+                        scroll_offset = selected_idx - list_h + 1;
+                        if (scroll_offset < 0) scroll_offset = 0;
+                    }
+                    break;
                 case '\n':
                 case KEY_ENTER:
                     if (selected_idx >= 0 && selected_idx < entry_count) {
                         file_entry_t *e = &entries[selected_idx];
                         if (e->is_dir) {
-                            /* Navigate directory */
-                            char next_dir[1024];
-                            if (strcmp(e->name, "..") == 0) {
-                                char *slash = strrchr(current_dir, '/');
-                                if (slash && slash != current_dir) {
-                                    *slash = '\0';
-                                } else {
-                                    snprintf(current_dir, sizeof(current_dir), "/");
-                                }
-                            } else {
-                                if (strcmp(current_dir, "/") == 0) {
-                                    snprintf(next_dir, sizeof(next_dir), "/%s", e->name);
-                                } else {
-                                    snprintf(next_dir, sizeof(next_dir), "%s/%s", current_dir, e->name);
-                                }
-                                snprintf(current_dir, sizeof(current_dir), "%s", next_dir);
-                            }
-                            entry_count = scan_directory(current_dir, filter_pat, entries, MAX_ENTRIES);
-                            selected_idx = 0;
-                            scroll_offset = 0;
+                            enter_directory(current_dir, sizeof(current_dir), e->name,
+                                            filter_pat, entries, &entry_count,
+                                            &selected_idx, &scroll_offset);
                         } else {
-                            /* Select file and populate filename */
                             snprintf(input_filename, sizeof(input_filename), "%s", e->name);
                             focus = FOCUS_BTN_OK;
                         }
@@ -393,16 +470,7 @@ char *gt_file_dialog_show(gt_file_dialog_mode_t mode,
         } else if (focus == FOCUS_BTN_OK) {
             if (ch == '\n' || ch == KEY_ENTER) {
                 if (input_filename[0] != '\0') {
-                    result_path = (char *)malloc(1024);
-                    if (result_path) {
-                        if (input_filename[0] == '/') {
-                            snprintf(result_path, 1024, "%s", input_filename);
-                        } else if (strcmp(current_dir, "/") == 0) {
-                            snprintf(result_path, 1024, "/%s", input_filename);
-                        } else {
-                            snprintf(result_path, 1024, "%s/%s", current_dir, input_filename);
-                        }
-                    }
+                    result_path = build_result_path(current_dir, input_filename);
                     done = true;
                 }
             }

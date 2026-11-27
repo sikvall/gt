@@ -71,55 +71,32 @@ static void draw_welcome_dialog(const ui_layout_t *layout)
         return;
     }
 
-    /* Draw box background and frame */
-    attron(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
-    for (int y = 0; y < box_height; y++) {
-        move(box_y + y, box_x);
-        for (int x = 0; x < box_width; x++) {
-            addch(' ');
-        }
-    }
-
-    /* Outer border */
-    move(box_y, box_x);
-    addch(ACS_ULCORNER);
-    for (int i = 0; i < box_width - 2; i++) addch(ACS_HLINE);
-    addch(ACS_URCORNER);
-
-    for (int y = 1; y < box_height - 1; y++) {
-        mvaddch(box_y + y, box_x, ACS_VLINE);
-        mvaddch(box_y + y, box_x + box_width - 1, ACS_VLINE);
-    }
-
-    move(box_y + box_height - 1, box_x);
-    addch(ACS_LLCORNER);
-    for (int i = 0; i < box_width - 2; i++) addch(ACS_HLINE);
-    addch(ACS_LRCORNER);
-
-    /* Header title */
-    const char *title = " gt - GPG Text User Interface ";
-    int title_x = box_x + (box_width - (int)strlen(title)) / 2;
-    attron(A_BOLD);
-    mvaddstr(box_y, title_x, title);
-    attroff(A_BOLD);
+    /* Draw UEI-tema active framed welcome box (amber/gold border, chalk-white title) */
+    ui_draw_framed_box(box_y, box_x, box_height, box_width,
+                       " gt - GPG Text User Interface ", true);
 
     /* Body text */
     char ver_buf[64];
     snprintf(ver_buf, sizeof(ver_buf), "Version %s", GT_VERSION_STRING);
     int ver_x = box_x + (box_width - (int)strlen(ver_buf)) / 2;
+    attron(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
     mvaddstr(box_y + 2, ver_x, ver_buf);
+    attroff(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
 
-    const char *msg1 = "Press F9 (or Ctrl+T) to access top menu bar";
-    const char *msg2 = "Alt+K: Key Manager  |  Alt+F, E, C, S, H: Menus";
+    const char *msg1 = "Press F9 (or Ctrl+T) or click top bar for Menus";
+    const char *msg2 = "Alt+K: Key Manager  |  Alt+S -> C: Color Themes";
     const char *msg3 = "Watch the 'GPG $' bar below to learn GPG commands!";
     const char *msg4 = "F1 / Ctrl+G: Built-in Help  |  F10 / F12 / Ctrl+Q: Quit";
 
+    attron(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
     mvaddstr(box_y + 4, box_x + (box_width - (int)strlen(msg1)) / 2, msg1);
     mvaddstr(box_y + 5, box_x + (box_width - (int)strlen(msg2)) / 2, msg2);
     mvaddstr(box_y + 6, box_x + (box_width - (int)strlen(msg3)) / 2, msg3);
-    mvaddstr(box_y + 8, box_x + (box_width - (int)strlen(msg4)) / 2, msg4);
-
     attroff(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
+
+    attron(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
+    mvaddstr(box_y + 8, box_x + (box_width - (int)strlen(msg4)) / 2, msg4);
+    attroff(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
 }
 
 /**
@@ -173,8 +150,22 @@ static bool handle_menu_action(ui_menu_action_t action)
             gt_key_view_action_import();
             break;
         case MENU_ACTION_KEYS_EXPORT:
-            gt_key_view_open(false);
+            if (!gt_key_view_is_open()) {
+                gt_key_view_open(false);
+            }
             gt_key_view_action_export();
+            break;
+        case MENU_ACTION_KEYS_UPDATE:
+            if (!gt_key_view_is_open()) {
+                gt_key_view_open(false);
+            }
+            gt_key_view_action_update();
+            break;
+        case MENU_ACTION_KEYS_DELETE:
+            if (!gt_key_view_is_open()) {
+                gt_key_view_open(false);
+            }
+            gt_key_view_action_delete();
             break;
         case MENU_ACTION_KEYS_GENERATE:
             gt_key_view_open(false);
@@ -204,7 +195,9 @@ static bool handle_menu_action(ui_menu_action_t action)
             ui_status_set(UI_STATUS_INFO, "Settings: Display and UI preferences.");
             break;
         case MENU_ACTION_SETTINGS_COLORS:
-            ui_status_set(UI_STATUS_INFO, "Settings: Color palette settings.");
+            ui_colors_show_selector();
+            ui_status_set(UI_STATUS_SUCCESS, "Theme active: %s",
+                          ui_colors_get_theme_name(ui_colors_get_theme()));
             break;
 
         case MENU_ACTION_HELP_SHORTCUTS:
@@ -251,12 +244,14 @@ int main(int argc, char *argv[])
         return 1;
     }
 
-    /* 3. Initialize ncurses screen */
+    /* 3. Initialize ncurses screen and mouse click reporting */
     initscr();
     raw();
     noecho();
     keypad(stdscr, TRUE);
     curs_set(0);
+    mousemask(ALL_MOUSE_EVENTS, NULL);
+    mouseinterval(100);
 
     /* Low ESC delay for responsive Alt+<Key> hotkeys without 1-second lag */
     set_escdelay(25);
@@ -308,6 +303,46 @@ int main(int argc, char *argv[])
         /* Direct global exit shortcut: Ctrl+Q (ASCII 17) */
         if (ch == 17) {
             break;
+        }
+
+        /* Handle mouse clicks on top menu bar, dropdown items, status bar & views */
+        if (ch == KEY_MOUSE) {
+            MEVENT mev;
+            if (getmouse(&mev) == OK) {
+                bool consumed = false;
+                ui_menu_action_t m_act = ui_menu_handle_mouse(mev.x, mev.y, mev.bstate, &consumed);
+                if (m_act != MENU_ACTION_NONE) {
+                    running = handle_menu_action(m_act);
+                    continue;
+                }
+                if (consumed) {
+                    continue;
+                }
+
+                /* Check clicks on bottom status bar shortcut hints */
+                const mmask_t click_mask = BUTTON1_CLICKED | BUTTON1_PRESSED | BUTTON1_DOUBLE_CLICKED;
+                if ((mev.bstate & click_mask) && layout.is_full_featured && mev.y == layout.status_top) {
+                    const char *hints = "F9:Menu | F10/F12:Quit | F1:Help ";
+                    int hint_x = layout.cols - (int)strlen(hints) - 1;
+                    if (hint_x > 0 && mev.x >= hint_x) {
+                        int rel = mev.x - hint_x;
+                        if (rel < 8) {
+                            ui_menu_activate(0);
+                        } else if (rel >= 10 && rel < 23) {
+                            running = false;
+                        } else if (rel >= 25) {
+                            gt_help_show(GT_HELP_TOPIC_SHORTCUTS);
+                        }
+                        continue;
+                    }
+                }
+
+                /* Forward mouse click to open Key Manager if active */
+                if (gt_key_view_is_open()) {
+                    gt_key_view_handle_mouse(&layout, mev.x, mev.y, mev.bstate);
+                }
+            }
+            continue;
         }
 
         /* Pass key to menu system */

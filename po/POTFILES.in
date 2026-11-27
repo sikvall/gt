@@ -12,3 +12,4 @@ src/ui/key_view.c
 src/ui/layout.c
 src/ui/menu.c
 src/ui/status.c
+src/ui/utf8_util.c

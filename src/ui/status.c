@@ -12,6 +12,7 @@
 
 #include "ui/status.h"
 #include "ui/colors.h"
+#include "ui/utf8_util.h"
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
@@ -98,18 +99,23 @@ static void render_command_bar(const ui_layout_t *layout)
         addstr(prefix);
         attroff(COLOR_PAIR(UI_COLOR_PAIR_CMDBAR_LBL) | A_BOLD);
 
-        /* Render latest executed command string, truncating cleanly with "..." if needed */
+        /* Render latest executed command string using UTF-8 display width */
         attron(COLOR_PAIR(UI_COLOR_PAIR_CMDBAR));
         int avail = layout->cols - prefix_len - 1;
-        int cmd_len = (int)strlen(s_cmd_buffer);
+        int cmd_cols = gt_utf8_display_width(s_cmd_buffer);
 
         if (avail > 0) {
-            if (cmd_len <= avail) {
-                addstr(s_cmd_buffer);
+            char cmd_disp[UI_CMD_MAX_LEN];
+            if (cmd_cols <= avail) {
+                gt_utf8_format_col(s_cmd_buffer, avail, false, cmd_disp, sizeof(cmd_disp));
+                addstr(cmd_disp);
             } else if (avail > 4) {
-                printw("%.*s...", avail - 3, s_cmd_buffer);
+                gt_utf8_format_col(s_cmd_buffer, avail - 3, false, cmd_disp, sizeof(cmd_disp));
+                addstr(cmd_disp);
+                addstr("...");
             } else {
-                printw("%.*s", avail, s_cmd_buffer);
+                gt_utf8_format_col(s_cmd_buffer, avail, false, cmd_disp, sizeof(cmd_disp));
+                addstr(cmd_disp);
             }
         }
     }
@@ -139,30 +145,36 @@ void ui_status_render(const ui_layout_t *layout)
     /* Print operation result message on the left */
     move(y, 1);
 
-    /* Highlight errors or warnings if applicable */
+    /* Highlight success, errors, or warnings in UEI-tema colors */
     if (s_status_level == UI_STATUS_ERROR) {
         attron(COLOR_PAIR(UI_COLOR_PAIR_STATUS_WARN) | A_BOLD);
-        printw("[Error] ");
+        printw(" [Error] ");
         attroff(COLOR_PAIR(UI_COLOR_PAIR_STATUS_WARN) | A_BOLD);
+        addch(' ');
         attron(COLOR_PAIR(UI_COLOR_PAIR_STATUS) | A_BOLD);
     } else if (s_status_level == UI_STATUS_WARN) {
-        attron(COLOR_PAIR(UI_COLOR_PAIR_STATUS_KEY) | A_BOLD);
+        attron(COLOR_PAIR(UI_COLOR_PAIR_BORDER_ACTIVE) | A_BOLD);
         printw("[Notice] ");
-        attroff(COLOR_PAIR(UI_COLOR_PAIR_STATUS_KEY) | A_BOLD);
+        attroff(COLOR_PAIR(UI_COLOR_PAIR_BORDER_ACTIVE) | A_BOLD);
+        attron(COLOR_PAIR(UI_COLOR_PAIR_STATUS));
+    } else if (s_status_level == UI_STATUS_SUCCESS) {
+        attron(COLOR_PAIR(UI_COLOR_PAIR_STATUS_OK) | A_BOLD);
+        printw("[OK] ");
+        attroff(COLOR_PAIR(UI_COLOR_PAIR_STATUS_OK) | A_BOLD);
         attron(COLOR_PAIR(UI_COLOR_PAIR_STATUS));
     } else {
         attron(COLOR_PAIR(UI_COLOR_PAIR_STATUS));
     }
 
-    /* Truncate status message if line length is small */
+    /* Truncate status message safely by UTF-8 display columns */
     int max_msg_len = layout->cols - (layout->is_full_featured ? 42 : 18);
     if (max_msg_len < 10) {
         max_msg_len = layout->cols - 2;
     }
     if (max_msg_len > 0) {
-        char temp[UI_STATUS_MAX_LEN];
-        snprintf(temp, sizeof(temp), "%.*s", max_msg_len, s_status_buffer);
-        printw("%s", temp);
+        char temp[UI_STATUS_MAX_LEN * 2];
+        gt_utf8_format_col(s_status_buffer, max_msg_len, false, temp, sizeof(temp));
+        addstr(temp);
     }
 
     /* Right-aligned shortcut hints and resolution indicators */
@@ -176,24 +188,24 @@ void ui_status_render(const ui_layout_t *layout)
             move(y, hint_x);
             /* F9 (Menu) */
             attron(COLOR_PAIR(UI_COLOR_PAIR_STATUS_KEY) | A_BOLD);
-            addstr("F9");
+            addstr(" F9 ");
             attroff(COLOR_PAIR(UI_COLOR_PAIR_STATUS_KEY) | A_BOLD);
             attron(COLOR_PAIR(UI_COLOR_PAIR_STATUS));
-            addstr(":Menu | ");
+            addstr("Menu ");
 
             /* F10/F12 (Quit) */
             attron(COLOR_PAIR(UI_COLOR_PAIR_STATUS_KEY) | A_BOLD);
-            addstr("F10/F12");
+            addstr(" F10/F12 ");
             attroff(COLOR_PAIR(UI_COLOR_PAIR_STATUS_KEY) | A_BOLD);
             attron(COLOR_PAIR(UI_COLOR_PAIR_STATUS));
-            addstr(":Quit | ");
+            addstr("Quit ");
 
             /* F1 (Help) */
             attron(COLOR_PAIR(UI_COLOR_PAIR_STATUS_KEY) | A_BOLD);
-            addstr("F1");
+            addstr(" F1 ");
             attroff(COLOR_PAIR(UI_COLOR_PAIR_STATUS_KEY) | A_BOLD);
             attron(COLOR_PAIR(UI_COLOR_PAIR_STATUS));
-            addstr(":Help ");
+            addstr("Help");
         }
     } else {
         /* Below 80x24: Show compact degraded indicator */

@@ -28,7 +28,9 @@ In addition to easing day-to-day operations, **a core objective of `gt` is educa
 >     - **S**ettings (`Alt+S`)
 >     - **H**elp (`Alt+H`)
 > - **UI Design & Color Scheme**:
->   - **Borland-Inspired Theme**: Classic Turbo Vision style aesthetics. Blue desktop background, white/cyan menu and status bars with black text, highlighted red/yellow hotkeys, dark terminal command bar, and blue inverted selection bars.
+>   - **UEI-tema Default Theme** (ported from `sikvall/UEI-Logg`): 256-color Deep Navy workspace (`17`), Bright Sun-Yellow text (`221`), Forest Green section borders (`29`), Amber/Gold active frames (`178`), Crisp Chalk-White titles (`255`), Warm Orange (`208`) on Ocean Blue (`24`) selection bars, and Silver-Gray top bar (`250`) with Vivid Red hotkeys (`196`), falling back gracefully on 8-color terminals. Includes live interactive theme switching across 8 presets (`UEI-tema`, `Turbo Pascal`, `Arktisk Natt`, `Field Day`, `Solarized Dark`, `Dracula`, `Militärradio`, `Ambra`) via `Settings -> Color Preferences`.
+>   - **Mouse Support**: Full click hit-testing on top-bar menus, pull-down menu items, bottom status-bar shortcuts, and Key Manager rows/actions.
+>   - **UTF-8 Column Alignment**: Always use `gt_utf8_display_width()` / `gt_utf8_format_col()` (`src/ui/utf8_util.h`) instead of byte-based `strlen` / `printf("%-N.Ns")` when aligning columns containing multi-byte or wide UTF-8 characters (e.g., `Täpp`, `Åke`, `Öberg`, CJK).
 >   - **Top Menu Bar**: Displays application name and version (e.g., `gt 0.1.0 (unrel)`) on the left, followed by top-level menus.
 >   - **Live GPG Command Line Bar**: Dedicated row immediately above the status line (`LINES - 2`, prefixed with `GPG $`) displaying the latest executed `gpg` command line (or shell pipeline) in real time so users learn GPG CLI usage.
 >   - **Bottom Status Line**: Dedicated bottom row (`LINES - 1`) displaying the result/status of the last operation, alongside keyboard hints when space permits.
@@ -150,16 +152,17 @@ gt/
   - Parser for `--with-colons` machine-readable output (`pub`, `sec`, `uid`, `sub`, `fpr`).
   - Strongly-typed key models (`gt_key_t`, `gt_uid_t`, `gt_subkey_t`, `gt_keyring_t`).
 - [x] **Milestone 3: Key Management System & File Dialog**
-  - Implemented all 7 core key management operations:
+  - Implemented all core key management & batch update operations:
     1. Keypair creation (`gt_ops_create_key`)
     2. Key import (`gt_ops_import_key`)
-    3. Trust level assignment (`gt_ops_set_trust`)
-    4. Key export (`gt_ops_export_key`)
+    3. Single and batch trust level assignment (`gt_ops_set_trust`, `gt_ops_set_trust_batch`)
+    4. Single and batch key export (`gt_ops_export_key`, `gt_ops_export_keys`)
     5. Key signing with local secret keys (`gt_ops_sign_key`)
-    6. Key deletion (`gt_ops_delete_key`)
+    6. Single and batch key deletion (`gt_ops_delete_key`, `gt_ops_delete_keys`)
     7. Revocation certificate generation (`gt_ops_revoke_key`)
+    8. Key information updates (`gt_ops_add_uid`, `gt_ops_revoke_uid`, `gt_ops_set_expire`, `gt_ops_add_subkey`)
+  - Interactive Keyring Table View (`gt_key_view_render`) with `Up`/`Down`/`PgUp`/`PgDn` navigation, `Ins`/`Space`/`+`/`-`/`*` multi-selection (`[*]`), subkey inspector, and `[U]pdate` / `[E]xport` / `[D]elete` batch actions.
   - Borland Turbo Vision modal File Dialog (`gt_file_dialog_show`) with directory browsing, fnmatch globbing, and filename entry.
-  - Interactive Keyring Table View (`gt_key_view_render`) with subkey inspector, educational command preview, and hotkeys.
   - Comprehensive unit and integration test suite (`tests/test_main.c` / `make check`) running against isolated `GNUPGHOME`.
 - [ ] **Milestone 4: Embedded Notepad Editor & Crypto Operations**
   - Multi-line text buffer with cursor navigation and basic editing.

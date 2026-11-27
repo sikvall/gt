@@ -1,10 +1,10 @@
 /**
  * @file gpg_ops.c
- * @brief Implementation of the 7 core key management operations.
+ * @brief Implementation of single-key, multi-selected key, and key-update operations.
  *
- * Implements execution wrappers capturing command lines, exit codes, and
- * error details for key generation, import, export, trust, signing,
- * deletion, and revocation.
+ * Coordinates GPG command builders and subprocess pipe execution for creating,
+ * importing, batch exporting, batch deleting, trust management, signing,
+ * revoking, and updating key metadata (UIDs, expiration dates, and subkeys).
  *
  * @author Anders Sikvall
  * @date 2026-11-27
@@ -17,7 +17,7 @@
 #include <string.h>
 
 /**
- * @brief Helper to copy command line string to output buffer.
+ * @brief Helper to copy command line string and error buffer to caller outputs.
  */
 static void copy_cmd_and_err(const gt_gpg_result_t *res,
                              char *cmd_out, size_t cmd_cap,
@@ -107,17 +107,19 @@ bool gt_ops_import_key(const char *filepath,
     return success;
 }
 
-bool gt_ops_export_key(const char *target, bool is_secret, bool armor,
-                       const char *outfile,
-                       char *cmd_out, size_t cmd_cap,
-                       char *err_out, size_t err_cap)
+bool gt_ops_export_keys(const char *const targets[], int target_count,
+                        bool is_secret, bool armor, const char *outfile,
+                        char *cmd_out, size_t cmd_cap,
+                        char *err_out, size_t err_cap)
 {
-    if (!target) {
+    if (!targets || target_count <= 0) {
         return false;
     }
 
     const char *argv[GT_CMD_MAX_ARGS];
-    gt_cmd_build_export(argv, target, is_secret, armor, outfile);
+    if (gt_cmd_build_export_keys(argv, targets, target_count, is_secret, armor, outfile) == 0) {
+        return false;
+    }
 
     gt_gpg_result_t res;
     bool executed = gt_gpg_run(argv, NULL, 0, &res);
@@ -128,35 +130,64 @@ bool gt_ops_export_key(const char *target, bool is_secret, bool armor,
     return success;
 }
 
-bool gt_ops_set_trust(const char *fingerprint, gt_trust_level_t trust,
-                      char *cmd_out, size_t cmd_cap,
-                      char *err_out, size_t err_cap)
+bool gt_ops_export_key(const char *target, bool is_secret, bool armor,
+                       const char *outfile,
+                       char *cmd_out, size_t cmd_cap,
+                       char *err_out, size_t err_cap)
 {
-    if (!fingerprint) {
+    if (!target) {
+        return false;
+    }
+    const char *single[1] = { target };
+    return gt_ops_export_keys(single, 1, is_secret, armor, outfile,
+                              cmd_out, cmd_cap, err_out, err_cap);
+}
+
+bool gt_ops_set_trust_batch(const char *const fingerprints[], int count,
+                            gt_trust_level_t trust,
+                            char *cmd_out, size_t cmd_cap,
+                            char *err_out, size_t err_cap)
+{
+    if (!fingerprints || count <= 0) {
         return false;
     }
 
     const char *argv[GT_CMD_MAX_ARGS];
-    char stdin_buf[128];
-    gt_cmd_build_trust(argv, stdin_buf, sizeof(stdin_buf), fingerprint, trust);
+    char stdin_buf[4096];
+    if (gt_cmd_build_trust_batch(argv, stdin_buf, sizeof(stdin_buf),
+                                 fingerprints, count, trust) == 0) {
+        return false;
+    }
 
     gt_gpg_result_t res;
     bool executed = gt_gpg_run(argv, stdin_buf, strlen(stdin_buf), &res);
 
     /*
      * Build an educational shell pipeline string showing the piped ownertrust
-     * record so the user sees how --import-ownertrust receives its input.
+     * record(s) so the user sees how --import-ownertrust receives its input.
      */
-    char clean_stdin[128];
-    snprintf(clean_stdin, sizeof(clean_stdin), "%s", stdin_buf);
-    size_t slen = strlen(clean_stdin);
-    if (slen > 0 && clean_stdin[slen - 1] == '\n') {
-        clean_stdin[slen - 1] = '\0';
+    char clean_stdin[512];
+    size_t d = 0;
+    for (size_t s = 0; stdin_buf[s] != '\0' && d + 3 < sizeof(clean_stdin); s++) {
+        if (stdin_buf[s] == '\n') {
+            if (stdin_buf[s + 1] != '\0') {
+                clean_stdin[d++] = '\\';
+                clean_stdin[d++] = 'n';
+            }
+        } else {
+            clean_stdin[d++] = stdin_buf[s];
+        }
     }
+    clean_stdin[d] = '\0';
 
-    char pipeline_cmd[GT_GPG_MAX_CMD_LEN + 256];
-    snprintf(pipeline_cmd, sizeof(pipeline_cmd), "echo \"%s\" | %s",
-             clean_stdin, res.command_str);
+    char pipeline_cmd[GT_GPG_MAX_CMD_LEN + 600];
+    if (count == 1) {
+        snprintf(pipeline_cmd, sizeof(pipeline_cmd), "echo \"%s\" | %s",
+                 clean_stdin, res.command_str);
+    } else {
+        snprintf(pipeline_cmd, sizeof(pipeline_cmd), "printf \"%s\\n\" | %s",
+                 clean_stdin, res.command_str);
+    }
     gt_gpg_notify_cmd(pipeline_cmd);
 
     if (cmd_out && cmd_cap > 0) {
@@ -170,6 +201,17 @@ bool gt_ops_set_trust(const char *fingerprint, gt_trust_level_t trust,
     bool success = executed && (res.exit_code == 0);
     gt_gpg_result_free(&res);
     return success;
+}
+
+bool gt_ops_set_trust(const char *fingerprint, gt_trust_level_t trust,
+                      char *cmd_out, size_t cmd_cap,
+                      char *err_out, size_t err_cap)
+{
+    if (!fingerprint) {
+        return false;
+    }
+    const char *single[1] = { fingerprint };
+    return gt_ops_set_trust_batch(single, 1, trust, cmd_out, cmd_cap, err_out, err_cap);
 }
 
 bool gt_ops_sign_key(const char *signer_fpr, const char *target_fpr,
@@ -193,16 +235,37 @@ bool gt_ops_sign_key(const char *signer_fpr, const char *target_fpr,
     return success;
 }
 
-bool gt_ops_delete_key(const char *fingerprint, bool is_secret,
-                       char *cmd_out, size_t cmd_cap,
-                       char *err_out, size_t err_cap)
+bool gt_ops_delete_keys(const char *const fingerprints[], int count,
+                        bool is_secret, bool delete_both,
+                        char *cmd_out, size_t cmd_cap,
+                        char *err_out, size_t err_cap)
 {
-    if (!fingerprint) {
+    if (!fingerprints || count <= 0) {
         return false;
     }
 
+    /*
+     * When delete_both is requested, remove any secret keys first (ignoring
+     * individual errors for keys that are public-only) so that the subsequent
+     * batch --delete-keys succeeds across mixed owned & imported selections.
+     */
+    if (delete_both) {
+        for (int i = 0; i < count; i++) {
+            if (!fingerprints[i] || fingerprints[i][0] == '\0') continue;
+            const char *sec_argv[GT_CMD_MAX_ARGS];
+            gt_cmd_build_delete_key(sec_argv, fingerprints[i], true);
+            gt_gpg_result_t sec_res;
+            if (gt_gpg_run(sec_argv, NULL, 0, &sec_res)) {
+                gt_gpg_result_free(&sec_res);
+            }
+        }
+    }
+
     const char *argv[GT_CMD_MAX_ARGS];
-    gt_cmd_build_delete_key(argv, fingerprint, is_secret);
+    bool target_secret = is_secret && !delete_both;
+    if (gt_cmd_build_delete_keys(argv, fingerprints, count, target_secret) == 0) {
+        return false;
+    }
 
     gt_gpg_result_t res;
     bool executed = gt_gpg_run(argv, NULL, 0, &res);
@@ -211,6 +274,18 @@ bool gt_ops_delete_key(const char *fingerprint, bool is_secret,
     bool success = executed && (res.exit_code == 0);
     gt_gpg_result_free(&res);
     return success;
+}
+
+bool gt_ops_delete_key(const char *fingerprint, bool is_secret,
+                       char *cmd_out, size_t cmd_cap,
+                       char *err_out, size_t err_cap)
+{
+    if (!fingerprint) {
+        return false;
+    }
+    const char *single[1] = { fingerprint };
+    return gt_ops_delete_keys(single, 1, is_secret, false,
+                              cmd_out, cmd_cap, err_out, err_cap);
 }
 
 bool gt_ops_revoke_key(const char *fingerprint, const char *outfile,
@@ -228,6 +303,139 @@ bool gt_ops_revoke_key(const char *fingerprint, const char *outfile,
 
     gt_gpg_result_t res;
     bool executed = gt_gpg_run(argv, stdin_buf, strlen(stdin_buf), &res);
+    copy_cmd_and_err(&res, cmd_out, cmd_cap, err_out, err_cap);
+
+    bool success = executed && (res.exit_code == 0);
+    gt_gpg_result_free(&res);
+    return success;
+}
+
+bool gt_ops_add_uid(const char *fingerprint, const char *name,
+                    const char *email, const char *comment,
+                    bool set_primary, const char *passphrase,
+                    char *cmd_out, size_t cmd_cap,
+                    char *err_out, size_t err_cap)
+{
+    if (!fingerprint || !name || name[0] == '\0') {
+        return false;
+    }
+
+    /* Construct canonical OpenPGP User ID: "Name (Comment) <email>" */
+    char uid_str[GT_KEY_MAX_STR_LEN * 2];
+    bool has_comment = (comment && comment[0] != '\0');
+    bool has_email   = (email && email[0] != '\0');
+
+    if (has_comment && has_email) {
+        snprintf(uid_str, sizeof(uid_str), "%s (%s) <%s>", name, comment, email);
+    } else if (has_email) {
+        snprintf(uid_str, sizeof(uid_str), "%s <%s>", name, email);
+    } else if (has_comment) {
+        snprintf(uid_str, sizeof(uid_str), "%s (%s)", name, comment);
+    } else {
+        snprintf(uid_str, sizeof(uid_str), "%s", name);
+    }
+
+    const char *argv[GT_CMD_MAX_ARGS];
+    if (gt_cmd_build_add_uid(argv, fingerprint, uid_str, passphrase) == 0) {
+        return false;
+    }
+
+    gt_gpg_result_t res;
+    bool executed = gt_gpg_run(argv, NULL, 0, &res);
+    copy_cmd_and_err(&res, cmd_out, cmd_cap, err_out, err_cap);
+    bool success = executed && (res.exit_code == 0);
+    gt_gpg_result_free(&res);
+
+    if (!success) {
+        return false;
+    }
+
+    if (set_primary) {
+        const char *p_argv[GT_CMD_MAX_ARGS];
+        gt_cmd_build_set_primary_uid(p_argv, fingerprint, uid_str, passphrase);
+        gt_gpg_result_t p_res;
+        bool p_exec = gt_gpg_run(p_argv, NULL, 0, &p_res);
+        copy_cmd_and_err(&p_res, cmd_out, cmd_cap, err_out, err_cap);
+        success = p_exec && (p_res.exit_code == 0);
+        gt_gpg_result_free(&p_res);
+    }
+
+    return success;
+}
+
+bool gt_ops_revoke_uid(const char *fingerprint, const char *uid_str,
+                       const char *passphrase,
+                       char *cmd_out, size_t cmd_cap,
+                       char *err_out, size_t err_cap)
+{
+    if (!fingerprint || !uid_str || uid_str[0] == '\0') {
+        return false;
+    }
+
+    const char *argv[GT_CMD_MAX_ARGS];
+    if (gt_cmd_build_revoke_uid(argv, fingerprint, uid_str, passphrase) == 0) {
+        return false;
+    }
+
+    gt_gpg_result_t res;
+    bool executed = gt_gpg_run(argv, NULL, 0, &res);
+    copy_cmd_and_err(&res, cmd_out, cmd_cap, err_out, err_cap);
+
+    bool success = executed && (res.exit_code == 0);
+    gt_gpg_result_free(&res);
+    return success;
+}
+
+bool gt_ops_set_expire(const char *fingerprint, const char *expire_date,
+                       bool include_subkeys, const char *passphrase,
+                       char *cmd_out, size_t cmd_cap,
+                       char *err_out, size_t err_cap)
+{
+    if (!fingerprint || !expire_date || expire_date[0] == '\0') {
+        return false;
+    }
+
+    const char *argv[GT_CMD_MAX_ARGS];
+    if (gt_cmd_build_set_expire(argv, fingerprint, expire_date, NULL, passphrase) == 0) {
+        return false;
+    }
+
+    gt_gpg_result_t res;
+    bool executed = gt_gpg_run(argv, NULL, 0, &res);
+    copy_cmd_and_err(&res, cmd_out, cmd_cap, err_out, err_cap);
+    bool success = executed && (res.exit_code == 0);
+    gt_gpg_result_free(&res);
+
+    if (success && include_subkeys) {
+        const char *sub_argv[GT_CMD_MAX_ARGS];
+        gt_cmd_build_set_expire(sub_argv, fingerprint, expire_date, "*", passphrase);
+        gt_gpg_result_t sub_res;
+        bool sub_exec = gt_gpg_run(sub_argv, NULL, 0, &sub_res);
+        copy_cmd_and_err(&sub_res, cmd_out, cmd_cap, err_out, err_cap);
+        success = sub_exec && (sub_res.exit_code == 0);
+        gt_gpg_result_free(&sub_res);
+    }
+
+    return success;
+}
+
+bool gt_ops_add_subkey(const char *fingerprint, const char *algo,
+                       const char *usage, const char *expire_date,
+                       const char *passphrase,
+                       char *cmd_out, size_t cmd_cap,
+                       char *err_out, size_t err_cap)
+{
+    if (!fingerprint) {
+        return false;
+    }
+
+    const char *argv[GT_CMD_MAX_ARGS];
+    if (gt_cmd_build_add_subkey(argv, fingerprint, algo, usage, expire_date, passphrase) == 0) {
+        return false;
+    }
+
+    gt_gpg_result_t res;
+    bool executed = gt_gpg_run(argv, NULL, 0, &res);
     copy_cmd_and_err(&res, cmd_out, cmd_cap, err_out, err_cap);
 
     bool success = executed && (res.exit_code == 0);

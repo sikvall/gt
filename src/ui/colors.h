@@ -1,10 +1,14 @@
 /**
  * @file colors.h
- * @brief Borland-inspired color scheme definitions and initialization for gt.
+ * @brief UEI-tema color scheme (default) and multi-theme palette engine for gt.
  *
- * Provides color pairs resembling the classic Turbo Vision / Borland C++
- * IDE: rich blue background, cyan/gray menu and status bars, high-contrast
- * hotkey highlights, terminal command bar, and inverted active selection bars.
+ * Adopts the signature UEI-tema palette (from UEI-Logg) as the default theme:
+ * deep navy blue workspace (256-color 17), bright sun-yellow text (221),
+ * forest-green borders (29), warm amber/gold active frames (178), chalk-white
+ * titles (255), warm orange on ocean-blue selection bars (208 on 24), and
+ * silver-gray top menu bar (250) with vivid red hotkeys (196).
+ * Gracefully falls back to standard 8/16-color ANSI pairs on basic terminals,
+ * and provides interactive theme switching via Settings -> Color Preferences.
  *
  * @author Anders Sikvall
  * @date 2026-11-27
@@ -17,33 +21,94 @@
 #include <stdbool.h>
 
 /**
- * @brief Color pair identifiers used throughout the application.
+ * @brief Available built-in color themes (UEI-tema is index 0 / default).
  */
 typedef enum {
-    UI_COLOR_PAIR_DEFAULT = 0,     /**< Terminal default pair */
-    UI_COLOR_PAIR_DESKTOP = 1,     /**< Blue desktop background */
-    UI_COLOR_PAIR_MENUBAR = 2,     /**< Top menu bar & dropdown background */
-    UI_COLOR_PAIR_MENU_HOTKEY = 3, /**< Red/yellow hotkey letter on menu */
-    UI_COLOR_PAIR_MENU_SEL = 4,    /**< Selected menu item (inverted) */
-    UI_COLOR_PAIR_MENU_SEL_HK = 5, /**< Hotkey on selected menu item */
-    UI_COLOR_PAIR_STATUS = 6,      /**< Bottom status line text */
-    UI_COLOR_PAIR_STATUS_KEY = 7,  /**< Highlighted key indicators in status */
-    UI_COLOR_PAIR_STATUS_WARN = 8, /**< Warning indicator in status bar */
-    UI_COLOR_PAIR_WINDOW = 9,      /**< Standard dialog/window background */
-    UI_COLOR_PAIR_BORDER = 10,     /**< Window borders and framing */
-    UI_COLOR_PAIR_APP_TITLE = 11,  /**< Application name & version in menu bar */
-    UI_COLOR_PAIR_CMDBAR = 12,     /**< Educational GPG command line bar text */
-    UI_COLOR_PAIR_CMDBAR_LBL = 13  /**< Prompt prefix on GPG command line bar */
+    UI_THEME_UEI = 0,           /**< UEI-tema (Navy, Sun-Yellow, Forest Green, Amber) */
+    UI_THEME_TURBO_PASCAL = 1,  /**< Classic Borland Turbo Pascal / MC Default */
+    UI_THEME_NORD_FROST = 2,    /**< Arktisk Natt (Nord Frost slate & ice cyan) */
+    UI_THEME_FIELD_DAY = 3,     /**< Field Day (Vintage Radio / Gruvbox amber) */
+    UI_THEME_SOLARIZED = 4,     /**< Solarized Dark (Deep ocean & cyan) */
+    UI_THEME_DRACULA = 5,       /**< Dracula (Neon violet, cyan & pink) */
+    UI_THEME_MILITARY = 6,      /**< Militärradio (Tactical olive, khaki & brass) */
+    UI_THEME_AMBER_CRT = 7,     /**< Ambra (Retro monochrome orange CRT) */
+    UI_THEME_COUNT = 8          /**< Total number of selectable themes */
+} ui_theme_id_t;
+
+/**
+ * @brief Semantic color pair identifiers used across all TUI components.
+ */
+typedef enum {
+    UI_COLOR_PAIR_DEFAULT = 0,       /**< Terminal default pair */
+    UI_COLOR_PAIR_DESKTOP = 1,       /**< Main workspace background & text */
+    UI_COLOR_PAIR_MENUBAR = 2,       /**< Top menu bar & dropdown surface */
+    UI_COLOR_PAIR_MENU_HOTKEY = 3,   /**< Highlighted access letter on menu bar */
+    UI_COLOR_PAIR_MENU_SEL = 4,      /**< Selected row / menu item (warm orange on ocean blue) */
+    UI_COLOR_PAIR_MENU_SEL_HK = 5,   /**< Hotkey on selected menu item */
+    UI_COLOR_PAIR_STATUS = 6,        /**< Bottom status line surface & text */
+    UI_COLOR_PAIR_STATUS_KEY = 7,    /**< Function key badges in status line */
+    UI_COLOR_PAIR_STATUS_WARN = 8,   /**< Warning / error badge in status line */
+    UI_COLOR_PAIR_WINDOW = 9,        /**< Dialog & table interior surface */
+    UI_COLOR_PAIR_BORDER = 10,       /**< Inactive / section box border (forest green) */
+    UI_COLOR_PAIR_APP_TITLE = 11,    /**< Application brand badge on top menu bar */
+    UI_COLOR_PAIR_CMDBAR = 12,       /**< Educational GPG command line bar text */
+    UI_COLOR_PAIR_CMDBAR_LBL = 13,   /**< 'GPG $' prompt badge on command bar */
+    UI_COLOR_PAIR_KEY_TAGGED = 14,   /**< Multi-selected [*] key row */
+    UI_COLOR_PAIR_BORDER_ACTIVE = 15,/**< Focused modal / active box border (amber/gold) */
+    UI_COLOR_PAIR_TITLE = 16,        /**< Framed window titles & table headers (chalk white) */
+    UI_COLOR_PAIR_LABEL = 17,        /**< Field labels & accents (sun-yellow) */
+    UI_COLOR_PAIR_FIELD_ACT = 18,    /**< Active text input field (orange on dark charcoal) */
+    UI_COLOR_PAIR_STATUS_OK = 19     /**< Success indicator on status bar (forest/phosphor green) */
 } ui_color_pair_t;
 
 /**
- * @brief Initialize all color pairs for the Borland-inspired theme.
+ * @brief Initialize color support and activate the default UEI-tema palette.
  *
- * Checks terminal color capabilities and sets up foreground and background
- * definitions for menus, status bar, command line bar, desktop, and hotkeys.
- *
- * @return true if colors were successfully initialized, false if monochrome.
+ * @return true if terminal supports colors, false if monochrome.
  */
 bool ui_colors_init(void);
+
+/**
+ * @brief Apply one of the built-in color themes by identifier.
+ *
+ * @param[in] theme Theme enum identifier (defaults to UI_THEME_UEI if out of range).
+ */
+void ui_colors_apply_theme(ui_theme_id_t theme);
+
+/**
+ * @brief Retrieve the currently active color theme identifier.
+ *
+ * @return Active ui_theme_id_t.
+ */
+ui_theme_id_t ui_colors_get_theme(void);
+
+/**
+ * @brief Retrieve the human-readable display name of a theme.
+ *
+ * @param[in] theme Theme enum identifier.
+ * @return Null-terminated static theme name, or NULL if invalid.
+ */
+const char *ui_colors_get_theme_name(ui_theme_id_t theme);
+
+/**
+ * @brief Draw a UEI-styled framed box with active/inactive border and title.
+ *
+ * Fills the interior with UI_COLOR_PAIR_WINDOW, draws the single-line ACS box
+ * in UI_COLOR_PAIR_BORDER_ACTIVE (amber/gold) or UI_COLOR_PAIR_BORDER (forest
+ * green), and renders the centered or left-inset title in UI_COLOR_PAIR_TITLE.
+ *
+ * @param[in] y          Top row of box.
+ * @param[in] x          Left column of box.
+ * @param[in] h          Height in rows.
+ * @param[in] w          Width in columns.
+ * @param[in] title      Optional header title string (may be NULL).
+ * @param[in] is_active  True for active focus border (amber/gold), false for standard.
+ */
+void ui_draw_framed_box(int y, int x, int h, int w, const char *title, bool is_active);
+
+/**
+ * @brief Show interactive modal dialog to preview and choose a color theme.
+ */
+void ui_colors_show_selector(void);
 
 #endif /* GT_UI_COLORS_H */

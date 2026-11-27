@@ -26,6 +26,9 @@
 #include "gpg/gpg_parse.h"
 #include "gpg/gpg_ops.h"
 #include "ui/status.h"
+#include "ui/colors.h"
+#include "ui/menu.h"
+#include "ui/utf8_util.h"
 #include "ui/help_view.h"
 
 #include <stdio.h>
@@ -73,6 +76,25 @@ static void test_key_model(void)
 
     found = gt_keyring_find(&ring, "aabbccddeeff00112233445566778899aabbccdd");
     TEST_ASSERT(found == k, "gt_keyring_find locates key by lowercase Fingerprint");
+
+    /* Multi-selection tagging model tests */
+    gt_key_t *k2 = gt_key_new(GT_KEY_TYPE_PUBLIC);
+    strncpy(k2->key_id, "8877665544332211", sizeof(k2->key_id) - 1);
+    gt_keyring_add(&ring, k2);
+    TEST_ASSERT(gt_keyring_selected_count(&ring) == 0, "Initially 0 keys marked selected");
+
+    k->is_selected = true;
+    TEST_ASSERT(gt_keyring_selected_count(&ring) == 1, "Marking 1 key reports selected_count == 1");
+
+    gt_keyring_invert_selection(&ring);
+    TEST_ASSERT(gt_keyring_selected_count(&ring) == 1 && !k->is_selected && k2->is_selected,
+                "gt_keyring_invert_selection flips selection bits");
+
+    gt_keyring_set_all_selected(&ring, true);
+    TEST_ASSERT(gt_keyring_selected_count(&ring) == 2, "gt_keyring_set_all_selected(true) marks all keys");
+
+    gt_keyring_set_all_selected(&ring, false);
+    TEST_ASSERT(gt_keyring_selected_count(&ring) == 0, "gt_keyring_set_all_selected(false) clears marks");
 
     TEST_ASSERT(strcmp(gt_trust_to_string(GT_TRUST_ULTIMATE), "Ultimate") == 0, "Trust string conversion");
     TEST_ASSERT(gt_trust_from_code('u') == GT_TRUST_ULTIMATE, "Trust from code 'u'");
@@ -195,6 +217,42 @@ static void test_command_builder(void)
     TEST_ASSERT(argc == 10, "Revoke cert arg count is 10");
     TEST_ASSERT(strcmp(argv[8], "--gen-revoke") == 0, "Revoke uses --gen-revoke");
     TEST_ASSERT(strstr(stdin_buf, "Key compromised") != NULL, "Revoke stdin contains description");
+
+    /* Test 8: Multi-key Batch Export & Delete & Trust */
+    const char *multi_fprs[2] = { "FPR_ONE", "FPR_TWO" };
+    argc = gt_cmd_build_export_keys(argv, multi_fprs, 2, false, true, "/tmp/bundle.asc");
+    TEST_ASSERT(argc == 10 && strcmp(argv[8], "FPR_ONE") == 0 && strcmp(argv[9], "FPR_TWO") == 0,
+                "Batch export appends all selected fingerprints");
+
+    argc = gt_cmd_build_delete_keys(argv, multi_fprs, 2, false);
+    TEST_ASSERT(argc == 8 && strcmp(argv[6], "FPR_ONE") == 0 && strcmp(argv[7], "FPR_TWO") == 0,
+                "Batch delete appends all selected fingerprints");
+
+    argc = gt_cmd_build_trust_batch(argv, stdin_buf, sizeof(stdin_buf), multi_fprs, 2, GT_TRUST_FULL);
+    TEST_ASSERT(argc == 5 && strcmp(stdin_buf, "FPR_ONE:4:\nFPR_TWO:4:\n") == 0,
+                "Batch trust formats multi-line ownertrust payload");
+
+    /* Test 9: Key Update Commands & Passphrase Redaction */
+    argc = gt_cmd_build_add_uid(argv, "FPR_UPD", "New Name <new@gt.local>", "s3cr3t");
+    TEST_ASSERT(argc == 11 && strcmp(argv[8], "--quick-add-uid") == 0, "Add UID command builder");
+
+    char formatted_cmd[512];
+    gt_gpg_format_command(argv, formatted_cmd, sizeof(formatted_cmd));
+    TEST_ASSERT(strstr(formatted_cmd, "s3cr3t") == NULL && strstr(formatted_cmd, "***") != NULL,
+                "gt_gpg_format_command redacts non-empty passphrases on CLI display");
+
+    argc = gt_cmd_build_set_primary_uid(argv, "FPR_UPD", "New Name <new@gt.local>", "");
+    TEST_ASSERT(argc == 11 && strcmp(argv[8], "--quick-set-primary-uid") == 0, "Set primary UID builder");
+
+    argc = gt_cmd_build_revoke_uid(argv, "FPR_UPD", "Old Name <old@gt.local>", "");
+    TEST_ASSERT(argc == 12 && strcmp(argv[9], "--quick-revoke-uid") == 0, "Revoke UID builder");
+
+    argc = gt_cmd_build_set_expire(argv, "FPR_UPD", "2y", "*", "");
+    TEST_ASSERT(argc == 12 && strcmp(argv[8], "--quick-set-expire") == 0 && strcmp(argv[11], "*") == 0,
+                "Set expiration builder supports subkey wildcard '*'");
+
+    argc = gt_cmd_build_add_subkey(argv, "FPR_UPD", "rsa3072", "sign", "1y", "");
+    TEST_ASSERT(argc == 13 && strcmp(argv[8], "--quick-add-key") == 0, "Add subkey command builder");
 }
 
 /* ========================================================================= */
@@ -296,19 +354,75 @@ static void test_key_ops_integration(void)
     }
 
     /* Operation 6: Sign Alice's key with Bob's key */
-    if (bob_key && alice_fpr[0]) {
-        bool sign_ok = gt_ops_sign_key(bob_key->fingerprint, alice_fpr, false, cmd_log, sizeof(cmd_log), err_buf, sizeof(err_buf));
+    char bob_fpr[GT_KEY_MAX_FPR_LEN] = {0};
+    if (bob_key && bob_key->fingerprint[0]) {
+        snprintf(bob_fpr, sizeof(bob_fpr), "%s", bob_key->fingerprint);
+    }
+
+    if (bob_fpr[0] && alice_fpr[0]) {
+        bool sign_ok = gt_ops_sign_key(bob_fpr, alice_fpr, false, cmd_log, sizeof(cmd_log), err_buf, sizeof(err_buf));
         TEST_ASSERT(sign_ok == true, "Operation 5: Sign key with another key on keyring");
         printf("         Executed: %s\n", cmd_log);
     }
 
-    /* Operation 7: Delete key */
+    /* Operation 8: Update Key Information (Add Primary UID, Revoke Old UID, Set Expire, Add Subkey) */
     if (alice_fpr[0] != '\0') {
-        /* First delete secret key, then public key */
-        gt_ops_delete_key(alice_fpr, true, cmd_log, sizeof(cmd_log), err_buf, sizeof(err_buf));
-        bool del_ok = gt_ops_delete_key(alice_fpr, false, cmd_log, sizeof(cmd_log), err_buf, sizeof(err_buf));
-        TEST_ASSERT(del_ok == true, "Operation 6: Delete key from keyring");
+        bool uid_ok = gt_ops_add_uid(alice_fpr, "Alice Updated", "alice.new@gt.local",
+                                     "Updated Profile", true, "",
+                                     cmd_log, sizeof(cmd_log), err_buf, sizeof(err_buf));
+        TEST_ASSERT(uid_ok == true, "Operation 8a: Update key info - add & promote primary UID");
+
+        bool exp_upd_ok = gt_ops_set_expire(alice_fpr, "2y", true, "",
+                                            cmd_log, sizeof(cmd_log), err_buf, sizeof(err_buf));
+        TEST_ASSERT(exp_upd_ok == true, "Operation 8b: Update key info - change key & subkey expiration");
+
+        bool sub_ok = gt_ops_add_subkey(alice_fpr, "rsa2048", "sign", "2y", "",
+                                        cmd_log, sizeof(cmd_log), err_buf, sizeof(err_buf));
+        TEST_ASSERT(sub_ok == true, "Operation 8c: Update key info - add new signing subkey");
+
+        bool rev_uid_ok = gt_ops_revoke_uid(alice_fpr,
+                                            "Alice Test (Ephemeral Test Key) <alice.test@gt.local>", "",
+                                            cmd_log, sizeof(cmd_log), err_buf, sizeof(err_buf));
+        TEST_ASSERT(rev_uid_ok == true, "Operation 8d: Update key info - revoke secondary UID");
+
+        gt_keyring_free(&ring);
+        gt_keyring_init(&ring);
+        gt_ops_list_keys(&ring, false, alice_fpr, cmd_log, sizeof(cmd_log));
+        gt_key_t *reloaded = gt_keyring_find(&ring, alice_fpr);
+        int sub_count = 0;
+        if (reloaded) {
+            for (gt_subkey_t *s = reloaded->subkeys; s; s = s->next) sub_count++;
+        }
+        TEST_ASSERT(reloaded != NULL && reloaded->uids != NULL &&
+                    strcmp(reloaded->uids->email, "alice.new@gt.local") == 0 && sub_count >= 2,
+                    "Updated primary UID and added subkey verified in keyring");
+    }
+
+    /* Operation 9: Batch Multi-Key Export, Batch Trust & Batch Deletion */
+    if (alice_fpr[0] != '\0' && bob_fpr[0] != '\0') {
+        const char *selected_pair[2] = { alice_fpr, bob_fpr };
+
+        bool btrust_ok = gt_ops_set_trust_batch(selected_pair, 2, GT_TRUST_FULL,
+                                                cmd_log, sizeof(cmd_log), err_buf, sizeof(err_buf));
+        TEST_ASSERT(btrust_ok == true, "Batch Operation: Set owner trust on 2 selected keys");
+
+        char bundle_file[1024];
+        snprintf(bundle_file, sizeof(bundle_file), "%s/selected_bundle.asc", created_dir);
+        bool bexp_ok = gt_ops_export_keys(selected_pair, 2, false, true, bundle_file,
+                                          cmd_log, sizeof(cmd_log), err_buf, sizeof(err_buf));
+        struct stat bst;
+        TEST_ASSERT(bexp_ok == true && stat(bundle_file, &bst) == 0 && bst.st_size > 0,
+                    "Batch Operation: Export 2 selected keys to armored bundle");
+
+        bool bdel_ok = gt_ops_delete_keys(selected_pair, 2, false, true,
+                                          cmd_log, sizeof(cmd_log), err_buf, sizeof(err_buf));
+        TEST_ASSERT(bdel_ok == true, "Operation 6 (Batch): Delete 2 selected keys (secret + public)");
         printf("         Executed: %s\n", cmd_log);
+
+        gt_keyring_free(&ring);
+        gt_keyring_init(&ring);
+        gt_ops_list_keys(&ring, false, NULL, cmd_log, sizeof(cmd_log));
+        TEST_ASSERT(ring.count == 0, "Keyring empty after batch deleting all selected keys");
     }
 
     gt_keyring_free(&ring);
@@ -359,24 +473,117 @@ static void test_cmd_bar_and_help(void)
     TEST_ASSERT(found_f9, "Shortcuts help documents F9 and Ctrl+T");
     TEST_ASSERT(found_cmdbar, "Shortcuts help documents live GPG command bar above status line");
 
-    bool found_revoke = false, found_file_dlg = false;
+    bool found_revoke = false, found_file_dlg = false, found_ins_sel = false, found_update = false;
     for (int i = 0; i < km_lines; i++) {
         if (strstr(km[i], "Revoke")) found_revoke = true;
         if (strstr(km[i], "FILE DIALOG")) found_file_dlg = true;
+        if (strstr(km[i], "Insert") && strstr(km[i], "[*]")) found_ins_sel = true;
+        if (strstr(km[i], "Update Key Information")) found_update = true;
     }
     TEST_ASSERT(found_revoke && found_file_dlg, "Key Mgmt help documents revocation & File Dialog");
+    TEST_ASSERT(found_ins_sel && found_update, "Key Mgmt help documents Ins/Space selection & Update Key Info");
 
-    bool found_ownertrust = false;
+    bool found_ownertrust = false, found_quick_exp = false;
     for (int i = 0; i < cli_lines; i++) {
         if (strstr(cli[i], "--import-ownertrust")) found_ownertrust = true;
+        if (strstr(cli[i], "--quick-set-expire")) found_quick_exp = true;
     }
-    TEST_ASSERT(found_ownertrust, "CLI Guide documents --import-ownertrust");
+    TEST_ASSERT(found_ownertrust && found_quick_exp, "CLI Guide documents --import-ownertrust and --quick-set-expire");
 
     /* Verify gt.1 manpage exists and is non-empty */
     struct stat st;
     TEST_ASSERT(stat("gt.1", &st) == 0 && st.st_size > 1000, "nroff/groff manpage gt.1 exists and is populated");
 
     gt_gpg_set_cmd_hook(NULL);
+}
+
+/* ========================================================================= */
+/* 6. UTF-8 Column Width & Menu Mouse Click Hit-Testing Tests                */
+/* ========================================================================= */
+static void test_utf8_and_mouse_menus(void)
+{
+    printf("\n--- Running UTF-8 Column Alignment & Mouse Menu Tests ---\n");
+
+    /* 1. Verify 'Täpp' is 5 bytes in UTF-8, yet occupies 4 display columns */
+    const char *swedish = "T\xC3\xA4pp"; /* "Täpp" */
+    TEST_ASSERT(strlen(swedish) == 5, "'Täpp' is 5 UTF-8 bytes");
+    TEST_ASSERT(gt_utf8_display_width(swedish) == 4, "'Täpp' occupies 4 display columns");
+
+    char col_buf[64];
+    int written_cols = gt_utf8_format_col(swedish, 10, true, col_buf, sizeof(col_buf));
+    /* 4 display cols of 'Täpp' (5 bytes) + 6 ASCII spaces (6 bytes) = 11 bytes, 10 cols! */
+    TEST_ASSERT(written_cols == 10 && strlen(col_buf) == 11 &&
+                gt_utf8_display_width(col_buf) == 10,
+                "gt_utf8_format_col pads 'Täpp' to exact 10 display columns (11 bytes)");
+
+    /* Truncating 'Täpp' to 2 columns must yield 'Tä' (3 bytes) without splitting 0xC3 0xA4 */
+    written_cols = gt_utf8_format_col(swedish, 2, false, col_buf, sizeof(col_buf));
+    TEST_ASSERT(written_cols == 2 && strcmp(col_buf, "T\xC3\xA4") == 0,
+                "gt_utf8_format_col truncates cleanly on multi-byte UTF-8 boundary");
+
+    /* Wide CJK glyph ("日本語" = 3 chars * 2 cols = 6 display cols, 9 bytes) into 5 cols -> 2 chars + 1 space */
+    const char *cjk = "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E";
+    written_cols = gt_utf8_format_col(cjk, 5, true, col_buf, sizeof(col_buf));
+    TEST_ASSERT(written_cols == 5 && gt_utf8_display_width(col_buf) == 5,
+                "gt_utf8_format_col pads odd remainder when double-width glyph would overflow");
+
+    /* 2. Menu Mouse Click Hit-Testing */
+    ui_menu_init();
+    ui_menu_compute_positions(80);
+    TEST_ASSERT(!ui_menu_is_active(), "Menu initially inactive");
+
+    /* Header ' gt 0.1.0 (unrel) ' is 18 cols + '| ' (2 cols) -> File starts at x=20..25 */
+    bool consumed = false;
+    ui_menu_action_t act = ui_menu_handle_mouse(21, 0, BUTTON1_CLICKED, &consumed);
+    TEST_ASSERT(consumed && act == MENU_ACTION_NONE && ui_menu_is_active() &&
+                ui_menu_get_active_index() == 0,
+                "Mouse click on 'File' header opens File dropdown");
+
+    /* Clicking 'File' header again toggles it closed */
+    act = ui_menu_handle_mouse(21, 0, BUTTON1_CLICKED, &consumed);
+    TEST_ASSERT(consumed && !ui_menu_is_active(),
+                "Second mouse click on open 'File' header closes dropdown");
+
+    /* Click 'Keys' menu on top bar: File(20..25), gap(26), Edit(27..32), gap(33), Keys(34..39) */
+    act = ui_menu_handle_mouse(35, 0, BUTTON1_CLICKED, &consumed);
+    TEST_ASSERT(consumed && ui_menu_is_active() && ui_menu_get_active_index() == 2,
+                "Mouse click on 'Keys' header opens Keys dropdown");
+
+    /* Standalone BUTTON1_RELEASED is ignored so press+release never double-triggers */
+    act = ui_menu_handle_mouse(36, 2, BUTTON1_RELEASED, &consumed);
+    TEST_ASSERT(!consumed && ui_menu_is_active(),
+                "Standalone BUTTON1_RELEASED does not prematurely trigger or close menu");
+
+    /* Click Separator row inside Keys dropdown (item 2 -> y = 2 + 2 = 4) keeps menu open */
+    act = ui_menu_handle_mouse(36, 4, BUTTON1_CLICKED, &consumed);
+    TEST_ASSERT(consumed && act == MENU_ACTION_NONE && ui_menu_is_active(),
+                "Clicking dropdown separator keeps menu open without dispatching action");
+
+    /* Click 'List Public Keys' inside Keys dropdown (item 0 -> y = 2) dispatches action */
+    act = ui_menu_handle_mouse(36, 2, BUTTON1_CLICKED, &consumed);
+    TEST_ASSERT(consumed && act == MENU_ACTION_KEYS_LIST_PUB && !ui_menu_is_active(),
+                "Mouse click on 'List Public Keys' executes choice and closes dropdown");
+
+    /* Open menu and click outside dropdown (e.g. y = 15, x = 5) -> dismisses cleanly */
+    ui_menu_activate(0);
+    act = ui_menu_handle_mouse(5, 15, BUTTON1_CLICKED, &consumed);
+    TEST_ASSERT(consumed && act == MENU_ACTION_NONE && !ui_menu_is_active(),
+                "Mouse click outside open dropdown dismisses menu");
+
+    /* 3. UEI-tema Default & Multi-Theme Registry Tests */
+    TEST_ASSERT(ui_colors_get_theme() == UI_THEME_UEI,
+                "UEI-tema is the default active color theme");
+    const char *uei_name = ui_colors_get_theme_name(UI_THEME_UEI);
+    TEST_ASSERT(uei_name != NULL && strstr(uei_name, "UEI-tema") != NULL,
+                "Default theme name identifies UEI-tema");
+    for (int t = 0; t < UI_THEME_COUNT; t++) {
+        TEST_ASSERT(ui_colors_get_theme_name((ui_theme_id_t)t) != NULL,
+                    "Theme preset has valid display name");
+    }
+    ui_colors_apply_theme(UI_THEME_DRACULA);
+    TEST_ASSERT(ui_colors_get_theme() == UI_THEME_DRACULA, "Switching theme updates active theme");
+    ui_colors_apply_theme(UI_THEME_UEI);
+    TEST_ASSERT(ui_colors_get_theme() == UI_THEME_UEI, "Restoring UEI-tema succeeds");
 }
 
 int main(void)
@@ -389,6 +596,7 @@ int main(void)
     test_colon_parser();
     test_command_builder();
     test_cmd_bar_and_help();
+    test_utf8_and_mouse_menus();
     test_key_ops_integration();
 
     printf("\n====================================================\n");

@@ -8,6 +8,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Adopted signature **UEI-tema** 256-color scheme from `UEI-Logg` as the default palette (Deep Navy `17`, Sun-Yellow `221`, Forest Green `29` borders, Amber/Gold `178` active borders, Chalk-White `255` titles, Warm Orange `208` on Ocean Blue `24` selection, Silver-Gray `250` top bar with Vivid Red `196` hotkeys) with 8-color fallback and an interactive live-preview theme selector (`Settings -> Color Preferences`) featuring 8 themes (`UEI-tema`, `Turbo Pascal`, `Arktisk Natt`, `Field Day`, `Solarized Dark`, `Dracula`, `Militärradio`, `Ambra`).
+- Mouse click support across top-bar menus, dropdown menu choices, bottom status-bar shortcuts, and Key Manager rows/actions (`ui_menu_handle_mouse`, `gt_key_view_handle_mouse`).
+
+### Fixed
+- Fixed File Dialog selection highlight color bleeding onto rows and controls below the active selection bar caused by `attroff(COLOR_PAIR(...))` clearing `stdscr` color pair state back to `COLOR_PAIR(0)` instead of restoring `UI_COLOR_PAIR_WINDOW`; also added mouse click/double-click support inside the File Dialog.
+- Fixed table and dialog column skewing on multi-byte and wide UTF-8 characters (such as `Täpp`, `å`, `ä`, `ö`, and CJK glyphs) by introducing `src/ui/utf8_util.h` / `src/ui/utf8_util.c` (`gt_utf8_display_width`, `gt_utf8_format_col`) across Key Manager, File Dialog, Menu Bar, and Status Bar.
+
+### Added (Previous)
+- Multi-key selection and Key Information Update workflow in Key Manager:
+  - Cursor navigation (`Up`, `Down`, `PgUp`, `PgDn`, `Home`, `End`) and multi-key tagging (`[*]`) via `Insert` (toggle & advance), `Space` (toggle), `+` (select all), `-` (clear all), and `*` (invert selection).
+  - Key Information Update dialog (`[U]` / `Enter` and `Keys -> Update Key Info...`) supporting adding/promoting primary User IDs (`--quick-add-uid`, `--quick-set-primary-uid`), revoking secondary User IDs (`--quick-revoke-uid`), changing primary & subkey expiration dates (`--quick-set-expire`, batch-capable), batch ownertrust updates, and adding new subkeys (`--quick-add-key`).
+  - Batch export (`[E]`, `gt_ops_export_keys`) of all selected keys into a single ASCII-armored `.asc` bundle.
+  - Batch deletion (`[D]` / `Delete`, `gt_ops_delete_keys`) of all selected keys with support for removing public/secret view only or both secret and public key material together.
+  - Automatic passphrase redaction (`***`) on the educational command line display (`gt_gpg_format_command`).
+  - Synchronized built-in Help (`src/ui/help_view.c`), `gt.1` manual page, and unit/integration tests.
 - Dedicated educational GPG Command Line Bar on the row immediately above the status line (`LINES - 2`, `GPG $ ...`) automatically showing every executed `gpg` command and pipeline in real time via a decoupled runner observer hook.
 - Comprehensive multi-topic Built-in Help System (`src/ui/help_view.h`, `src/ui/help_view.c`) accessible via `F1` / `Ctrl+G` or the `Help` menu, covering Keyboard Shortcuts & Screen Layout, Key Management & File Dialog navigation, Educational GPG CLI Reference, and an About dialog.
 - Command-line flags `--help` (`-h`) and `--version` (`-V` / `-v`) in `src/main.c`.

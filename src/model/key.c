@@ -127,6 +127,43 @@ gt_key_t *gt_keyring_find(const gt_keyring_t *keyring, const char *query)
     return NULL;
 }
 
+int gt_keyring_selected_count(const gt_keyring_t *keyring)
+{
+    if (!keyring) {
+        return 0;
+    }
+
+    int selected = 0;
+    for (const gt_key_t *k = keyring->head; k; k = k->next) {
+        if (k->is_selected) {
+            selected++;
+        }
+    }
+    return selected;
+}
+
+void gt_keyring_set_all_selected(gt_keyring_t *keyring, bool selected)
+{
+    if (!keyring) {
+        return;
+    }
+
+    for (gt_key_t *k = keyring->head; k; k = k->next) {
+        k->is_selected = selected;
+    }
+}
+
+void gt_keyring_invert_selection(gt_keyring_t *keyring)
+{
+    if (!keyring) {
+        return;
+    }
+
+    for (gt_key_t *k = keyring->head; k; k = k->next) {
+        k->is_selected = !k->is_selected;
+    }
+}
+
 const char *gt_trust_to_string(gt_trust_level_t trust)
 {
     switch (trust) {

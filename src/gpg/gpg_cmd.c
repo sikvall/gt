@@ -3,7 +3,8 @@
  * @brief Implementation of canonical GPG command argument construction.
  *
  * Provides argument formatting and batch control script generation for
- * all core key management operations.
+ * single-key and multi-key export, deletion, trust updates, key information
+ * updates (UIDs, expiration, subkeys), signing, and revocation.
  *
  * @author Anders Sikvall
  * @date 2026-11-27
@@ -12,6 +13,21 @@
 #include "gpg/gpg_cmd.h"
 #include <stdio.h>
 #include <string.h>
+
+/**
+ * @brief Convert gt_trust_level_t enum to GPG ownertrust digit (1..5).
+ */
+static int trust_to_gpg_digit(gt_trust_level_t trust)
+{
+    switch (trust) {
+        case GT_TRUST_UNDEFINED: return 1;
+        case GT_TRUST_NEVER:     return 2;
+        case GT_TRUST_MARGINAL:  return 3;
+        case GT_TRUST_FULL:      return 4;
+        case GT_TRUST_ULTIMATE:  return 5;
+        default:                 return 1;
+    }
+}
 
 int gt_cmd_build_gen_key(const char *argv[GT_CMD_MAX_ARGS],
                          char *stdin_buf, size_t stdin_cap,
@@ -89,11 +105,11 @@ int gt_cmd_build_import(const char *argv[GT_CMD_MAX_ARGS], const char *filepath)
     return argc;
 }
 
-int gt_cmd_build_export(const char *argv[GT_CMD_MAX_ARGS],
-                        const char *target, bool is_secret,
-                        bool armor, const char *outfile)
+int gt_cmd_build_export_keys(const char *argv[GT_CMD_MAX_ARGS],
+                             const char *const targets[], int target_count,
+                             bool is_secret, bool armor, const char *outfile)
 {
-    if (!argv || !target) {
+    if (!argv || !targets || target_count <= 0) {
         return 0;
     }
 
@@ -102,6 +118,13 @@ int gt_cmd_build_export(const char *argv[GT_CMD_MAX_ARGS],
     argv[argc++] = "--batch";
     argv[argc++] = "--status-fd";
     argv[argc++] = "3";
+
+    if (is_secret) {
+        argv[argc++] = "--pinentry-mode";
+        argv[argc++] = "loopback";
+        argv[argc++] = "--passphrase";
+        argv[argc++] = "";
+    }
 
     if (armor) {
         argv[argc++] = "--armor";
@@ -118,33 +141,51 @@ int gt_cmd_build_export(const char *argv[GT_CMD_MAX_ARGS],
         argv[argc++] = "--export";
     }
 
-    argv[argc++] = target;
-    argv[argc] = NULL;
+    for (int i = 0; i < target_count && argc + 1 < GT_CMD_MAX_ARGS; i++) {
+        if (targets[i] && targets[i][0] != '\0') {
+            argv[argc++] = targets[i];
+        }
+    }
 
+    argv[argc] = NULL;
     return argc;
 }
 
-int gt_cmd_build_trust(const char *argv[GT_CMD_MAX_ARGS],
-                       char *stdin_buf, size_t stdin_cap,
-                       const char *fingerprint, gt_trust_level_t trust)
+int gt_cmd_build_export(const char *argv[GT_CMD_MAX_ARGS],
+                        const char *target, bool is_secret,
+                        bool armor, const char *outfile)
 {
-    if (!argv || !stdin_buf || stdin_cap == 0 || !fingerprint) {
+    if (!target) {
+        return 0;
+    }
+    const char *single[1] = { target };
+    return gt_cmd_build_export_keys(argv, single, 1, is_secret, armor, outfile);
+}
+
+int gt_cmd_build_trust_batch(const char *argv[GT_CMD_MAX_ARGS],
+                             char *stdin_buf, size_t stdin_cap,
+                             const char *const fingerprints[], int count,
+                             gt_trust_level_t trust)
+{
+    if (!argv || !stdin_buf || stdin_cap == 0 || !fingerprints || count <= 0) {
         return 0;
     }
 
-    /* Convert trust enum to GPG import-ownertrust digit code (1..5) */
-    int trust_num = 1;
-    switch (trust) {
-        case GT_TRUST_UNDEFINED: trust_num = 1; break;
-        case GT_TRUST_NEVER:     trust_num = 2; break;
-        case GT_TRUST_MARGINAL:  trust_num = 3; break;
-        case GT_TRUST_FULL:      trust_num = 4; break;
-        case GT_TRUST_ULTIMATE:  trust_num = 5; break;
-        default:                 trust_num = 1; break;
-    }
+    int trust_num = trust_to_gpg_digit(trust);
+    stdin_buf[0] = '\0';
+    size_t offset = 0;
 
-    /* Format: <FINGERPRINT>:<TRUST_VAL>:\n */
-    snprintf(stdin_buf, stdin_cap, "%s:%d:\n", fingerprint, trust_num);
+    for (int i = 0; i < count; i++) {
+        if (!fingerprints[i] || fingerprints[i][0] == '\0') {
+            continue;
+        }
+        int n = snprintf(stdin_buf + offset, stdin_cap - offset,
+                         "%s:%d:\n", fingerprints[i], trust_num);
+        if (n < 0 || (size_t)n >= stdin_cap - offset) {
+            break;
+        }
+        offset += (size_t)n;
+    }
 
     int argc = 0;
     argv[argc++] = "gpg";
@@ -155,6 +196,17 @@ int gt_cmd_build_trust(const char *argv[GT_CMD_MAX_ARGS],
     argv[argc] = NULL;
 
     return argc;
+}
+
+int gt_cmd_build_trust(const char *argv[GT_CMD_MAX_ARGS],
+                       char *stdin_buf, size_t stdin_cap,
+                       const char *fingerprint, gt_trust_level_t trust)
+{
+    if (!fingerprint) {
+        return 0;
+    }
+    const char *single[1] = { fingerprint };
+    return gt_cmd_build_trust_batch(argv, stdin_buf, stdin_cap, single, 1, trust);
 }
 
 int gt_cmd_build_sign_key(const char *argv[GT_CMD_MAX_ARGS],
@@ -189,8 +241,158 @@ int gt_cmd_build_sign_key(const char *argv[GT_CMD_MAX_ARGS],
     return argc;
 }
 
+int gt_cmd_build_delete_keys(const char *argv[GT_CMD_MAX_ARGS],
+                             const char *const fingerprints[], int count,
+                             bool is_secret)
+{
+    if (!argv || !fingerprints || count <= 0) {
+        return 0;
+    }
+
+    int argc = 0;
+    argv[argc++] = "gpg";
+    argv[argc++] = "--batch";
+    argv[argc++] = "--yes";
+
+    if (is_secret) {
+        argv[argc++] = "--pinentry-mode";
+        argv[argc++] = "loopback";
+        argv[argc++] = "--passphrase";
+        argv[argc++] = "";
+    }
+
+    argv[argc++] = "--status-fd";
+    argv[argc++] = "3";
+    argv[argc++] = is_secret ? "--delete-secret-keys" : "--delete-keys";
+
+    for (int i = 0; i < count && argc + 1 < GT_CMD_MAX_ARGS; i++) {
+        if (fingerprints[i] && fingerprints[i][0] != '\0') {
+            argv[argc++] = fingerprints[i];
+        }
+    }
+
+    argv[argc] = NULL;
+    return argc;
+}
+
 int gt_cmd_build_delete_key(const char *argv[GT_CMD_MAX_ARGS],
                             const char *fingerprint, bool is_secret)
+{
+    if (!fingerprint) {
+        return 0;
+    }
+    const char *single[1] = { fingerprint };
+    return gt_cmd_build_delete_keys(argv, single, 1, is_secret);
+}
+
+int gt_cmd_build_add_uid(const char *argv[GT_CMD_MAX_ARGS],
+                         const char *fingerprint, const char *uid_str,
+                         const char *passphrase)
+{
+    if (!argv || !fingerprint || !uid_str || uid_str[0] == '\0') {
+        return 0;
+    }
+
+    int argc = 0;
+    argv[argc++] = "gpg";
+    argv[argc++] = "--batch";
+    argv[argc++] = "--pinentry-mode";
+    argv[argc++] = "loopback";
+    argv[argc++] = "--passphrase";
+    argv[argc++] = passphrase ? passphrase : "";
+    argv[argc++] = "--status-fd";
+    argv[argc++] = "3";
+    argv[argc++] = "--quick-add-uid";
+    argv[argc++] = fingerprint;
+    argv[argc++] = uid_str;
+    argv[argc] = NULL;
+
+    return argc;
+}
+
+int gt_cmd_build_set_primary_uid(const char *argv[GT_CMD_MAX_ARGS],
+                                 const char *fingerprint, const char *uid_str,
+                                 const char *passphrase)
+{
+    if (!argv || !fingerprint || !uid_str || uid_str[0] == '\0') {
+        return 0;
+    }
+
+    int argc = 0;
+    argv[argc++] = "gpg";
+    argv[argc++] = "--batch";
+    argv[argc++] = "--pinentry-mode";
+    argv[argc++] = "loopback";
+    argv[argc++] = "--passphrase";
+    argv[argc++] = passphrase ? passphrase : "";
+    argv[argc++] = "--status-fd";
+    argv[argc++] = "3";
+    argv[argc++] = "--quick-set-primary-uid";
+    argv[argc++] = fingerprint;
+    argv[argc++] = uid_str;
+    argv[argc] = NULL;
+
+    return argc;
+}
+
+int gt_cmd_build_revoke_uid(const char *argv[GT_CMD_MAX_ARGS],
+                            const char *fingerprint, const char *uid_str,
+                            const char *passphrase)
+{
+    if (!argv || !fingerprint || !uid_str || uid_str[0] == '\0') {
+        return 0;
+    }
+
+    int argc = 0;
+    argv[argc++] = "gpg";
+    argv[argc++] = "--batch";
+    argv[argc++] = "--yes";
+    argv[argc++] = "--pinentry-mode";
+    argv[argc++] = "loopback";
+    argv[argc++] = "--passphrase";
+    argv[argc++] = passphrase ? passphrase : "";
+    argv[argc++] = "--status-fd";
+    argv[argc++] = "3";
+    argv[argc++] = "--quick-revoke-uid";
+    argv[argc++] = fingerprint;
+    argv[argc++] = uid_str;
+    argv[argc] = NULL;
+
+    return argc;
+}
+
+int gt_cmd_build_set_expire(const char *argv[GT_CMD_MAX_ARGS],
+                            const char *fingerprint, const char *expire_date,
+                            const char *subkey_glob, const char *passphrase)
+{
+    if (!argv || !fingerprint || !expire_date || expire_date[0] == '\0') {
+        return 0;
+    }
+
+    int argc = 0;
+    argv[argc++] = "gpg";
+    argv[argc++] = "--batch";
+    argv[argc++] = "--pinentry-mode";
+    argv[argc++] = "loopback";
+    argv[argc++] = "--passphrase";
+    argv[argc++] = passphrase ? passphrase : "";
+    argv[argc++] = "--status-fd";
+    argv[argc++] = "3";
+    argv[argc++] = "--quick-set-expire";
+    argv[argc++] = fingerprint;
+    argv[argc++] = expire_date;
+    if (subkey_glob && subkey_glob[0] != '\0') {
+        argv[argc++] = subkey_glob;
+    }
+    argv[argc] = NULL;
+
+    return argc;
+}
+
+int gt_cmd_build_add_subkey(const char *argv[GT_CMD_MAX_ARGS],
+                            const char *fingerprint, const char *algo,
+                            const char *usage, const char *expire_date,
+                            const char *passphrase)
 {
     if (!argv || !fingerprint) {
         return 0;
@@ -199,17 +401,17 @@ int gt_cmd_build_delete_key(const char *argv[GT_CMD_MAX_ARGS],
     int argc = 0;
     argv[argc++] = "gpg";
     argv[argc++] = "--batch";
-    argv[argc++] = "--yes";
+    argv[argc++] = "--pinentry-mode";
+    argv[argc++] = "loopback";
+    argv[argc++] = "--passphrase";
+    argv[argc++] = passphrase ? passphrase : "";
     argv[argc++] = "--status-fd";
     argv[argc++] = "3";
-
-    if (is_secret) {
-        argv[argc++] = "--delete-secret-keys";
-    } else {
-        argv[argc++] = "--delete-keys";
-    }
-
+    argv[argc++] = "--quick-add-key";
     argv[argc++] = fingerprint;
+    argv[argc++] = (algo && algo[0]) ? algo : "rsa3072";
+    argv[argc++] = (usage && usage[0]) ? usage : "encr";
+    argv[argc++] = (expire_date && expire_date[0]) ? expire_date : "1y";
     argv[argc] = NULL;
 
     return argc;
@@ -224,13 +426,6 @@ int gt_cmd_build_revoke(const char *argv[GT_CMD_MAX_ARGS],
         return 0;
     }
 
-    /*
-     * gen-revoke prompts interactively:
-     * 1. Create a revocation certificate for this key? (y/N) -> y
-     * 2. Reason for revocation: 0=No reason, 1=Compromised, 2=Superseded, 3=No longer used
-     * 3. Enter optional description -> description \n \n
-     * 4. Is this okay? (y/N) -> y
-     */
     snprintf(stdin_buf, stdin_cap, "y\n%d\n%s\n\ny\n",
              reason_code,
              (description && description[0]) ? description : "");
