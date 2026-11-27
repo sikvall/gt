@@ -41,8 +41,8 @@ In addition to easing day-to-day operations, **a core objective of `gt` is educa
 >   - Be **liberal with comments** throughout function implementations to clarify algorithmic intent, pipe handling, and memory lifecycle.
 >   - Adhere to clean C11 standards and defensive programming principles.
 > - **Git Commits**: The repository owner (Anders) handles committing and pushing. Always provide concise, conventional commit message suggestions when milestones, changes, or logical chunks are completed.
-> - **Changelog**: Keep [CHANGELOG](file:///home/anders/gt/CHANGELOG) up-to-date with every functional change, addition, or fix under `[Unreleased]`.
-> - **Versioning**: Versioning is tracked in [src/version.h](file:///home/anders/gt/src/version.h). When instructed to bump patch, minor, or major versions, update the macros in `src/version.h` and cut a new section in `CHANGELOG`.
+> - **Changelog**: Keep [CHANGELOG.md](file:///home/anders/gt/CHANGELOG.md) up-to-date with every functional change, addition, or fix under `[Unreleased]`.
+> - **Versioning**: Versioning is tracked in [src/version.h](file:///home/anders/gt/src/version.h). When instructed to bump patch, minor, or major versions, update the macros in `src/version.h` and cut a new section in `CHANGELOG.md`.
 
 ---
 
@@ -110,17 +110,19 @@ gt/
 ├── bin/          # Compiled executable binaries (git-ignored except .gitkeep)
 ├── dist/         # Packaging scripts, tarball specs, release bundles
 ├── lib/          # Bundled third-party libraries or vendored dependencies
+├── po/           # Localization & translation catalogs (.po, .pot, POTFILES.in)
 ├── src/          # C source files (.c) and headers (.h)
 │   ├── version.h # Project version and build metadata
+│   ├── i18n.h    # Internationalization macros and domain bindings
 │   ├── ui/       # TUI layout, colors, menu, and widgets
 │   ├── ...       # Modular engine, parser, models, and crypto operations
 ├── configure     # Portable POSIX GNU configure script
 ├── Makefile.in   # Template for Makefile generation
 ├── Makefile      # Generated or standalone build targets
 ├── .gitignore    # Build artifact and temporary file exclusions
-├── CHANGELOG     # Keep a Changelog format tracking project history
-├── PROJECT       # This file: specifications, developer notes, and roadmap
-└── README        # User-facing summary and build guide
+├── CHANGELOG.md  # Keep a Changelog format tracking project history
+├── PROJECT.md    # This file: specifications, developer notes, and roadmap
+└── README.md     # User-facing summary and build guide
 ```
 
 ---
@@ -129,7 +131,7 @@ gt/
 
 - [x] **Milestone 0: Project Inception & Structure**
   - Define architecture and directory layout (`bin/`, `src/`, `lib/`, `dist/`).
-  - Create `src/version.h`, `PROJECT`, `README`, `CHANGELOG`, and `.gitignore`.
+  - Create `src/version.h`, `PROJECT.md`, `README.md`, `CHANGELOG.md`, and `.gitignore`.
   - Document Doxygen commenting and educational CLI design principles.
 - [x] **Milestone 1: Build System & Core TUI Shell**
   - Implement GNU `./configure` and `Makefile.in` (compatible back to 2020 Linux distros).

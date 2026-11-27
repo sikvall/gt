@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Renamed documentation files to standard `.md` extension (`PROJECT.md`, `README.md`, `CHANGELOG.md`).
+- Internationalisation (i18n) and localisation (l10n) framework:
+  - Header in `src/i18n.h` defining `_()` and `N_()` translation macros, `LOCALEDIR`, and `i18n_init()`.
+  - Translation directory `po/` with `po/POTFILES.in` tracking translatable source files.
+  - GNU `./configure` support for `--localedir` path customization.
+  - Core architectural specification in `PROJECT.md`.
 - Portable GNU `./configure` script and `Makefile.in` supporting `all`, `install`, `uninstall`, `clean`, `distclean`, `check`, and `dist` targets across all major Linux distributions back to 2020.
 - Keybinding redesign:
   - F9 (and `Ctrl+T`) assigned to activate top menu bar.

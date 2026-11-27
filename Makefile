@@ -13,6 +13,7 @@ exec_prefix     := ${prefix}
 bindir          := ${exec_prefix}/bin
 mandir          := ${datarootdir}/man
 datarootdir     := ${prefix}/share
+localedir       := ${datarootdir}/locale
 
 # Toolchain definitions substituted by configure
 CC              := gcc
@@ -73,8 +74,8 @@ dist: clean
 	@mkdir -p $(DIST_DIR)
 	@tar --transform 's,^,$(PACKAGE_NAME)-$(PACKAGE_VERSION)/,' \
 	     -czf $(DIST_DIR)/$(PACKAGE_NAME)-$(PACKAGE_VERSION).tar.gz \
-	     configure Makefile.in PROJECT README CHANGELOG .gitignore \
-	     src/ bin/.gitkeep lib/.gitkeep dist/.gitkeep
+	     configure Makefile.in PROJECT.md README.md CHANGELOG.md .gitignore \
+	     src/ po/ bin/.gitkeep lib/.gitkeep dist/.gitkeep
 	@echo "  DIST    Created: $(DIST_DIR)/$(PACKAGE_NAME)-$(PACKAGE_VERSION).tar.gz"
 
 debug: CFLAGS += -g -O0 -DDEBUG
