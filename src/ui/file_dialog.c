@@ -205,9 +205,11 @@ char *gt_file_dialog_show(gt_file_dialog_mode_t mode,
                  title ? title : (mode == GT_FILE_DIALOG_OPEN ? "Open File" : "Save File"));
         ui_draw_framed_box(win_y, win_x, win_h, win_w, title_str, true);
 
-        /* 2. Directory path and filter labels */
+        /* 2. Directory path and filter labels (right-justified & aligned on ':') */
+        int colon_x = win_x + 12;
+        int field_x = colon_x + 2;
         char path_display[1024];
-        int max_path_w = win_w - 12;
+        int max_path_w = win_w - (field_x - win_x) - 3;
         if ((int)strlen(current_dir) > max_path_w && max_path_w > 4) {
             snprintf(path_display, sizeof(path_display), "...%s",
                      current_dir + strlen(current_dir) - max_path_w + 3);
@@ -215,12 +217,11 @@ char *gt_file_dialog_show(gt_file_dialog_mode_t mode,
             snprintf(path_display, sizeof(path_display), "%s", current_dir);
         }
 
-        attrset(COLOR_PAIR(UI_COLOR_PAIR_LABEL) | A_BOLD);
-        mvaddstr(win_y + 1, win_x + 2, "Path:   ");
-        mvaddstr(win_y + 2, win_x + 2, "Filter: ");
+        ui_draw_field_label(win_y + 1, colon_x, "Path");
+        ui_draw_field_label(win_y + 2, colon_x, "Filter");
         attrset(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
-        mvaddstr(win_y + 1, win_x + 10, path_display);
-        mvprintw(win_y + 2, win_x + 10, "[%s]", filter_pat);
+        mvaddstr(win_y + 1, field_x, path_display);
+        mvprintw(win_y + 2, field_x, "[%s]", filter_pat);
 
         /* 3. File list inner border (active amber when focused, forest-green otherwise) */
         int list_top  = win_y + 4;
@@ -286,43 +287,28 @@ char *gt_file_dialog_show(gt_file_dialog_mode_t mode,
             }
         }
 
-        /* 5. File name input field */
+        /* 5. File name input field (right-justified label aligned on ':', distinct field bg) */
         int input_y = list_top + list_h + 1;
-        attrset(COLOR_PAIR(UI_COLOR_PAIR_LABEL) | A_BOLD);
-        mvaddstr(input_y, win_x + 2, "File Name: ");
+        ui_draw_field_label(input_y, colon_x, "File Name");
 
-        int input_field_x = win_x + 13;
-        int input_field_w = win_w - 16;
+        int input_field_x = field_x;
+        int input_field_w = win_w - (input_field_x - win_x) - 3;
+        ui_draw_text_field(input_y, input_field_x, input_field_w,
+                           input_filename, focus == FOCUS_INPUT, false);
 
-        if (focus == FOCUS_INPUT) {
-            attrset(COLOR_PAIR(UI_COLOR_PAIR_FIELD_ACT) | A_BOLD);
-        } else {
-            attrset(COLOR_PAIR(UI_COLOR_PAIR_WINDOW) | A_UNDERLINE);
-        }
-        move(input_y, input_field_x);
-        char input_col[512];
-        gt_utf8_format_col(input_filename, input_field_w, true, input_col, sizeof(input_col));
-        addstr(input_col);
-
-        /* 6. Action Buttons */
+        /* 6. Action Buttons ([ OK ] and [ Cancel ]) */
         int btn_y = input_y + 2;
-        const char *ok_label = (mode == GT_FILE_DIALOG_OPEN) ? "[ Open ]" : "[ Save ]";
-        const char *cancel_label = "[ Cancel ]";
+        const char *ok_label = "[    OK    ]";
+        const char *cancel_label = "[  Cancel  ]";
+        int btn_ok_x = 0, btn_cancel_x = 0;
 
-        int btn_ok_x     = win_x + win_w / 2 - 14;
-        int btn_cancel_x = win_x + win_w / 2 + 2;
+        ui_draw_ok_cancel_buttons(btn_y, win_x, win_w,
+                                  ok_label, cancel_label,
+                                  (focus == FOCUS_BTN_OK) ? 0
+                                  : ((focus == FOCUS_BTN_CANCEL) ? 1 : -1),
+                                  &btn_ok_x, &btn_cancel_x);
 
-        attrset((focus == FOCUS_BTN_OK)
-                ? (COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD)
-                : (COLOR_PAIR(UI_COLOR_PAIR_STATUS_KEY) | A_BOLD));
-        mvaddstr(btn_y, btn_ok_x, ok_label);
-
-        attrset((focus == FOCUS_BTN_CANCEL)
-                ? (COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD)
-                : COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
-        mvaddstr(btn_y, btn_cancel_x, cancel_label);
-
-        attrset(A_NORMAL);
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_DEFAULT));
         refresh();
 
         /* 7. Process keyboard & mouse input */
@@ -468,14 +454,22 @@ char *gt_file_dialog_show(gt_file_dialog_mode_t mode,
                 }
             }
         } else if (focus == FOCUS_BTN_OK) {
-            if (ch == '\n' || ch == KEY_ENTER) {
+            if (ch == KEY_RIGHT) {
+                focus = FOCUS_BTN_CANCEL;
+            } else if (ch == KEY_UP) {
+                focus = FOCUS_INPUT;
+            } else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER || ch == ' ') {
                 if (input_filename[0] != '\0') {
                     result_path = build_result_path(current_dir, input_filename);
                     done = true;
                 }
             }
         } else if (focus == FOCUS_BTN_CANCEL) {
-            if (ch == '\n' || ch == KEY_ENTER) {
+            if (ch == KEY_LEFT) {
+                focus = FOCUS_BTN_OK;
+            } else if (ch == KEY_UP) {
+                focus = FOCUS_INPUT;
+            } else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER || ch == ' ') {
                 done = true;
                 result_path = NULL;
             }

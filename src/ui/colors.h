@@ -1,14 +1,14 @@
 /**
  * @file colors.h
- * @brief UEI-tema color scheme (default) and multi-theme palette engine for gt.
+ * @brief UEI-tema color scheme (default), form field widgets, and theme engine.
  *
  * Adopts the signature UEI-tema palette (from UEI-Logg) as the default theme:
  * deep navy blue workspace (256-color 17), bright sun-yellow text (221),
  * forest-green borders (29), warm amber/gold active frames (178), chalk-white
- * titles (255), warm orange on ocean-blue selection bars (208 on 24), and
- * silver-gray top menu bar (250) with vivid red hotkeys (196).
- * Gracefully falls back to standard 8/16-color ANSI pairs on basic terminals,
- * and provides interactive theme switching via Settings -> Color Preferences.
+ * titles (255), warm orange on ocean-blue selection bars (208 on 24), distinct
+ * recessed input fields, and silver-gray top menu bar (250) with vivid red
+ * hotkeys (196). Also provides shared dialog helpers for colon-aligned
+ * right-justified labels, visual fields, and [ OK ] / [ Cancel ] buttons.
  *
  * @author Anders Sikvall
  * @date 2026-11-27
@@ -57,8 +57,9 @@ typedef enum {
     UI_COLOR_PAIR_BORDER_ACTIVE = 15,/**< Focused modal / active box border (amber/gold) */
     UI_COLOR_PAIR_TITLE = 16,        /**< Framed window titles & table headers (chalk white) */
     UI_COLOR_PAIR_LABEL = 17,        /**< Field labels & accents (sun-yellow) */
-    UI_COLOR_PAIR_FIELD_ACT = 18,    /**< Active text input field (orange on dark charcoal) */
-    UI_COLOR_PAIR_STATUS_OK = 19     /**< Success indicator on status bar (forest/phosphor green) */
+    UI_COLOR_PAIR_FIELD_ACT = 18,    /**< Focused input field (warm orange on dark slate) */
+    UI_COLOR_PAIR_STATUS_OK = 19,    /**< Success indicator on status bar (forest/phosphor green) */
+    UI_COLOR_PAIR_FIELD_INACT = 20   /**< Unfocused input field (distinct recessed background) */
 } ui_color_pair_t;
 
 /**
@@ -93,10 +94,6 @@ const char *ui_colors_get_theme_name(ui_theme_id_t theme);
 /**
  * @brief Draw a UEI-styled framed box with active/inactive border and title.
  *
- * Fills the interior with UI_COLOR_PAIR_WINDOW, draws the single-line ACS box
- * in UI_COLOR_PAIR_BORDER_ACTIVE (amber/gold) or UI_COLOR_PAIR_BORDER (forest
- * green), and renders the centered or left-inset title in UI_COLOR_PAIR_TITLE.
- *
  * @param[in] y          Top row of box.
  * @param[in] x          Left column of box.
  * @param[in] h          Height in rows.
@@ -107,8 +104,82 @@ const char *ui_colors_get_theme_name(ui_theme_id_t theme);
 void ui_draw_framed_box(int y, int x, int h, int w, const char *title, bool is_active);
 
 /**
+ * @brief Draw a right-justified field keyword aligned so its ':' lands at @p colon_x.
+ *
+ * Ensures stacked dialog rows ("Real Name:", "Email:", "Expires:") align
+ * vertically on the ':' character.
+ *
+ * @param[in] y        Screen row.
+ * @param[in] colon_x  Exact screen column where ':' is placed.
+ * @param[in] keyword  Label text without trailing ':' (e.g. "Real Name").
+ */
+void ui_draw_field_label(int y, int colon_x, const char *keyword);
+
+/**
+ * @brief Draw a left-justified text input field with a distinct visual background.
+ *
+ * Uses UI_COLOR_PAIR_FIELD_ACT when @p focused is true and
+ * UI_COLOR_PAIR_FIELD_INACT when unfocused so fields always stand out visually
+ * from the dialog window background.
+ *
+ * @param[in] y        Screen row.
+ * @param[in] field_x  Left screen column of the field (typically colon_x + 2).
+ * @param[in] field_w  Total width of the visual field box in columns.
+ * @param[in] value    Current UTF-8 string value (may be NULL).
+ * @param[in] focused  True if this field currently holds keyboard focus.
+ * @param[in] masked   True to mask characters with '*' (for passphrases).
+ */
+void ui_draw_text_field(int y, int field_x, int field_w,
+                        const char *value, bool focused, bool masked);
+
+/**
+ * @brief Draw a left-justified `< option >` cycle selector field with distinct background.
+ *
+ * @param[in] y        Screen row.
+ * @param[in] field_x  Left screen column of the field (typically colon_x + 2).
+ * @param[in] field_w  Total width of the visual field box in columns.
+ * @param[in] value    Current option label (rendered as "< value >").
+ * @param[in] focused  True if this selector currently holds keyboard focus.
+ */
+void ui_draw_selector_field(int y, int field_x, int field_w,
+                            const char *value, bool focused);
+
+/**
+ * @brief Render centered `[ OK ]` and `[ Cancel ]` buttons at the bottom of a dialog.
+ *
+ * @param[in]  y             Screen row for buttons.
+ * @param[in]  win_x         Left column of parent dialog.
+ * @param[in]  win_w         Width of parent dialog.
+ * @param[in]  ok_label      Label for confirm button (NULL defaults to "[   OK   ]").
+ * @param[in]  cancel_label  Label for cancel button (NULL defaults to "[ Cancel ]").
+ * @param[in]  active_btn    0 if OK focused, 1 if Cancel focused, -1 if neither focused.
+ * @param[out] out_ok_x      Optional pointer receiving X start of OK button.
+ * @param[out] out_cancel_x  Optional pointer receiving X start of Cancel button.
+ */
+void ui_draw_ok_cancel_buttons(int y, int win_x, int win_w,
+                               const char *ok_label, const char *cancel_label,
+                               int active_btn, int *out_ok_x, int *out_cancel_x);
+
+/**
  * @brief Show interactive modal dialog to preview and choose a color theme.
  */
 void ui_colors_show_selector(void);
+
+/**
+ * @brief Display a multi-line, word-wrapped, scrollable diagnostic/result modal.
+ *
+ * Preserves all newline breaks and wraps long GPG stderr / diagnostic lines
+ * across a scrollable recessed text viewport so error details are never
+ * truncated, alongside the wrapped GPG CLI command and an [ OK ] button.
+ *
+ * @param[in] title     Modal frame title.
+ * @param[in] is_good   True for green success headline, false for red/warn error headline.
+ * @param[in] headline  Short summary banner line.
+ * @param[in] detail    Full multi-line detail / GPG stderr text (may be NULL).
+ * @param[in] cmd_str   Optional executed GPG CLI command string (may be NULL).
+ */
+void ui_show_result_modal(const char *title, bool is_good,
+                          const char *headline, const char *detail,
+                          const char *cmd_str);
 
 #endif /* GT_UI_COLORS_H */

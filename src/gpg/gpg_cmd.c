@@ -41,29 +41,58 @@ int gt_cmd_build_gen_key(const char *argv[GT_CMD_MAX_ARGS],
     int key_len = (params->key_length > 0) ? params->key_length : 3072;
     const char *expire = (params->expire_date && params->expire_date[0]) ? params->expire_date : "1y";
 
-    /* Format GPG batch generation parameter file for standard input */
-    int written = snprintf(stdin_buf, stdin_cap,
-             "Key-Type: %s\n"
-             "Key-Length: %d\n"
-             "Subkey-Type: %s\n"
-             "Subkey-Length: %d\n"
-             "Name-Real: %s\n"
-             "%s%s%s"
-             "%s%s%s"
-             "Expire-Date: %s\n"
-             "%s"
-             "%%commit\n",
-             algo, key_len,
-             algo, key_len,
-             params->name ? params->name : "User",
-             (params->email && params->email[0]) ? "Name-Email: " : "",
-             (params->email && params->email[0]) ? params->email : "",
-             (params->email && params->email[0]) ? "\n" : "",
-             (params->comment && params->comment[0]) ? "Name-Comment: " : "",
-             (params->comment && params->comment[0]) ? params->comment : "",
-             (params->comment && params->comment[0]) ? "\n" : "",
-             expire,
-             (params->passphrase && params->passphrase[0]) ? "" : "%no-protection\n");
+    /* Format GPG batch generation parameter file (supports both RSA and Ed25519/Cv25519) */
+    bool is_ecc = (strcmp(algo, "ED25519") == 0 || strcmp(algo, "ed25519") == 0 ||
+                   strcmp(algo, "ECC") == 0);
+    int written = 0;
+
+    if (is_ecc) {
+        written = snprintf(stdin_buf, stdin_cap,
+                 "Key-Type: EDDSA\n"
+                 "Key-Curve: ed25519\n"
+                 "Key-Usage: sign\n"
+                 "Subkey-Type: ECDH\n"
+                 "Subkey-Curve: cv25519\n"
+                 "Subkey-Usage: encrypt\n"
+                 "Name-Real: %s\n"
+                 "%s%s%s"
+                 "%s%s%s"
+                 "Expire-Date: %s\n"
+                 "%s"
+                 "%%commit\n",
+                 params->name ? params->name : "User",
+                 (params->email && params->email[0]) ? "Name-Email: " : "",
+                 (params->email && params->email[0]) ? params->email : "",
+                 (params->email && params->email[0]) ? "\n" : "",
+                 (params->comment && params->comment[0]) ? "Name-Comment: " : "",
+                 (params->comment && params->comment[0]) ? params->comment : "",
+                 (params->comment && params->comment[0]) ? "\n" : "",
+                 expire,
+                 (params->passphrase && params->passphrase[0]) ? "" : "%no-protection\n");
+    } else {
+        written = snprintf(stdin_buf, stdin_cap,
+                 "Key-Type: %s\n"
+                 "Key-Length: %d\n"
+                 "Subkey-Type: %s\n"
+                 "Subkey-Length: %d\n"
+                 "Name-Real: %s\n"
+                 "%s%s%s"
+                 "%s%s%s"
+                 "Expire-Date: %s\n"
+                 "%s"
+                 "%%commit\n",
+                 algo, key_len,
+                 algo, key_len,
+                 params->name ? params->name : "User",
+                 (params->email && params->email[0]) ? "Name-Email: " : "",
+                 (params->email && params->email[0]) ? params->email : "",
+                 (params->email && params->email[0]) ? "\n" : "",
+                 (params->comment && params->comment[0]) ? "Name-Comment: " : "",
+                 (params->comment && params->comment[0]) ? params->comment : "",
+                 (params->comment && params->comment[0]) ? "\n" : "",
+                 expire,
+                 (params->passphrase && params->passphrase[0]) ? "" : "%no-protection\n");
+    }
 
     if (written < 0 || (size_t)written >= stdin_cap) {
         return 0;
@@ -224,8 +253,8 @@ int gt_cmd_build_sign_key(const char *argv[GT_CMD_MAX_ARGS],
     argv[argc++] = "--status-fd";
     argv[argc++] = "3";
 
-    if (signer_fpr && signer_fpr[0]) {
-        argv[argc++] = "--default-key";
+    if (signer_fpr && signer_fpr[0] != '\0') {
+        argv[argc++] = "--local-user";
         argv[argc++] = signer_fpr;
     }
 
@@ -472,5 +501,163 @@ int gt_cmd_build_list_keys(const char *argv[GT_CMD_MAX_ARGS],
 
     argv[argc] = NULL;
 
+    return argc;
+}
+
+int gt_cmd_build_encrypt(const char *argv[GT_CMD_MAX_ARGS],
+                         const char *const recipients[], int recipient_count,
+                         bool armor, const char *signer_fpr,
+                         const char *passphrase, const char *outfile)
+{
+    if (!argv) {
+        return 0;
+    }
+    if (recipient_count > 0 && !recipients) {
+        return 0;
+    }
+
+    int argc = 0;
+    argv[argc++] = "gpg";
+    argv[argc++] = "--batch";
+    argv[argc++] = "--yes";
+    argv[argc++] = "--status-fd";
+    argv[argc++] = "3";
+
+    if (recipient_count == 0 || (signer_fpr && signer_fpr[0] != '\0')) {
+        argv[argc++] = "--pinentry-mode";
+        argv[argc++] = "loopback";
+        argv[argc++] = "--passphrase";
+        argv[argc++] = passphrase ? passphrase : "";
+    }
+
+    if (armor) {
+        argv[argc++] = "--armor";
+    }
+
+    if (outfile && outfile[0] != '\0') {
+        argv[argc++] = "--output";
+        argv[argc++] = outfile;
+    }
+
+    if (signer_fpr && signer_fpr[0] != '\0') {
+        argv[argc++] = "--local-user";
+        argv[argc++] = signer_fpr;
+        argv[argc++] = "--sign";
+    }
+
+    if (recipient_count > 0) {
+        argv[argc++] = "--trust-model";
+        argv[argc++] = "always";
+        argv[argc++] = "--encrypt";
+        for (int i = 0; i < recipient_count && argc + 2 < GT_CMD_MAX_ARGS; i++) {
+            if (recipients[i] && recipients[i][0] != '\0') {
+                argv[argc++] = "-r";
+                argv[argc++] = recipients[i];
+            }
+        }
+    } else {
+        argv[argc++] = "--symmetric";
+    }
+
+    argv[argc] = NULL;
+    return argc;
+}
+
+int gt_cmd_build_decrypt(const char *argv[GT_CMD_MAX_ARGS],
+                         const char *passphrase,
+                         const char *infile, const char *outfile)
+{
+    if (!argv) {
+        return 0;
+    }
+
+    int argc = 0;
+    argv[argc++] = "gpg";
+    argv[argc++] = "--batch";
+    argv[argc++] = "--yes";
+    argv[argc++] = "--pinentry-mode";
+    argv[argc++] = "loopback";
+    argv[argc++] = "--passphrase";
+    argv[argc++] = passphrase ? passphrase : "";
+    argv[argc++] = "--status-fd";
+    argv[argc++] = "3";
+
+    if (outfile && outfile[0] != '\0') {
+        argv[argc++] = "--output";
+        argv[argc++] = outfile;
+    }
+
+    argv[argc++] = "--decrypt";
+
+    if (infile && infile[0] != '\0') {
+        argv[argc++] = infile;
+    }
+
+    argv[argc] = NULL;
+    return argc;
+}
+
+int gt_cmd_build_sign_msg(const char *argv[GT_CMD_MAX_ARGS],
+                          const char *signer_fpr, bool clearsign,
+                          const char *passphrase, const char *outfile)
+{
+    if (!argv) {
+        return 0;
+    }
+
+    int argc = 0;
+    argv[argc++] = "gpg";
+    argv[argc++] = "--batch";
+    argv[argc++] = "--yes";
+    argv[argc++] = "--pinentry-mode";
+    argv[argc++] = "loopback";
+    argv[argc++] = "--passphrase";
+    argv[argc++] = passphrase ? passphrase : "";
+    argv[argc++] = "--status-fd";
+    argv[argc++] = "3";
+
+    if (signer_fpr && signer_fpr[0] != '\0') {
+        argv[argc++] = "--local-user";
+        argv[argc++] = signer_fpr;
+    }
+
+    if (outfile && outfile[0] != '\0') {
+        argv[argc++] = "--output";
+        argv[argc++] = outfile;
+    }
+
+    if (clearsign) {
+        argv[argc++] = "--clearsign";
+    } else {
+        argv[argc++] = "--armor";
+        argv[argc++] = "--detach-sign";
+    }
+
+    argv[argc] = NULL;
+    return argc;
+}
+
+int gt_cmd_build_verify_msg(const char *argv[GT_CMD_MAX_ARGS],
+                            const char *sig_file, const char *data_file)
+{
+    if (!argv) {
+        return 0;
+    }
+
+    int argc = 0;
+    argv[argc++] = "gpg";
+    argv[argc++] = "--batch";
+    argv[argc++] = "--status-fd";
+    argv[argc++] = "3";
+    argv[argc++] = "--verify";
+
+    if (sig_file && sig_file[0] != '\0') {
+        argv[argc++] = sig_file;
+        if (data_file && data_file[0] != '\0') {
+            argv[argc++] = data_file;
+        }
+    }
+
+    argv[argc] = NULL;
     return argc;
 }

@@ -121,4 +121,30 @@ void gt_key_view_action_preview_cmd(void);
 bool gt_key_view_handle_mouse(const ui_layout_t *layout,
                               int mouse_x, int mouse_y, mmask_t bstate);
 
+/**
+ * @brief Compute GPG expiration spec and YYYY-MM-DD preview for a preset index.
+ *
+ * Presets: 0=30d, 1=90d, 2=182d (6m), 3=1y, 4=2y, 5=5y, 6=Never ("0").
+ *
+ * @param[in]  preset_idx Preset selector index (0..6).
+ * @param[out] out_spec   Buffer receiving GPG expiration spec ("1y", "0", etc.).
+ * @param[in]  spec_cap   Capacity of out_spec.
+ * @param[out] out_date   Buffer receiving formatted "YYYY-MM-DD" or "Never".
+ * @param[in]  date_cap   Capacity of out_date.
+ */
+void gt_key_compute_expire_preview(int preset_idx,
+                                   char *out_spec, size_t spec_cap,
+                                   char *out_date, size_t date_cap);
+
+/**
+ * @brief Validate a custom future calendar expiration date formatted as YYYY-MM-DD.
+ *
+ * Checks exact YYYY-MM-DD syntax, month/day/leap-year validity, and verifies
+ * that the date lies strictly after today's local date.
+ *
+ * @param[in] yyyy_mm_dd Null-terminated candidate date string.
+ * @return true if valid future calendar date, false otherwise.
+ */
+bool gt_key_validate_custom_date(const char *yyyy_mm_dd);
+
 #endif /* GT_UI_KEY_VIEW_H */

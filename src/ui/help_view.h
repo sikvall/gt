@@ -3,9 +3,9 @@
  * @brief Built-in interactive Help viewer and About dialog for gt.
  *
  * Provides multi-topic scrollable help documentation covering keyboard
- * shortcuts, screen layout, all 7 key management operations, file dialog
- * navigation, and an educational GPG command-line reference. Kept strictly
- * in sync with the gt(1) manpage.
+ * shortcuts, screen layout, key management operations, the Markdown-aware
+ * editor, message encryption/decryption/signing/verification, and an
+ * educational GPG command-line reference. Kept strictly in sync with gt(1).
  *
  * @author Anders Sikvall
  * @date 2026-11-27
@@ -18,10 +18,11 @@
  * @brief Available topic tabs in the built-in help system.
  */
 typedef enum {
-    GT_HELP_TOPIC_SHORTCUTS = 0, /**< Global shortcuts, Byobu keys & UI layout */
-    GT_HELP_TOPIC_KEY_MGMT  = 1, /**< Key management operations & File Dialog */
-    GT_HELP_TOPIC_CLI_GUIDE = 2, /**< Educational GPG command-line reference */
-    GT_HELP_TOPIC_COUNT     = 3  /**< Total number of help topics */
+    GT_HELP_TOPIC_SHORTCUTS     = 0, /**< Global shortcuts, Byobu keys & UI layout */
+    GT_HELP_TOPIC_KEY_MGMT      = 1, /**< Key management operations & File Dialog */
+    GT_HELP_TOPIC_EDITOR_CRYPTO = 2, /**< Markdown editor & Crypto menu workflows */
+    GT_HELP_TOPIC_CLI_GUIDE     = 3, /**< Educational GPG command-line reference */
+    GT_HELP_TOPIC_COUNT         = 4  /**< Total number of help topics */
 } gt_help_topic_t;
 
 /**
@@ -47,15 +48,15 @@ const char *const *gt_help_get_topic_content(gt_help_topic_t topic, int *out_lin
 /**
  * @brief Display the interactive modal Help viewer starting at the given topic.
  *
- * Supports switching tabs with 1-3, Left/Right, or Tab, and vertical scrolling
- * with Up/Down, PageUp/PageDown, Home/End. Dismissed with Esc, Enter, or q.
+ * Supports switching tabs with 1-4, Left/Right, Tab, or mouse clicks, and
+ * vertical scrolling with Up/Down, PageUp/PageDown, Home/End.
  *
  * @param[in] initial_topic Initial topic tab to focus.
  */
 void gt_help_show(gt_help_topic_t initial_topic);
 
 /**
- * @brief Display the Borland-styled About gt modal dialog.
+ * @brief Display the UEI-styled About gt modal dialog.
  */
 void gt_help_show_about(void);
 

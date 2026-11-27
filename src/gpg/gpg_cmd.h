@@ -254,4 +254,64 @@ int gt_cmd_build_revoke(const char *argv[GT_CMD_MAX_ARGS],
 int gt_cmd_build_list_keys(const char *argv[GT_CMD_MAX_ARGS],
                            bool secret_keys, const char *query);
 
+/**
+ * @brief Build argument vector to encrypt stdin message data (armored).
+ *
+ * When @p recipient_count > 0, encrypts to all specified recipient fingerprints
+ * (using --encrypt -r ...). When @p recipient_count == 0, performs symmetric
+ * passphrase encryption (--symmetric). Optionally signs simultaneously when
+ * @p signer_fpr is non-empty.
+ *
+ * @param[out] argv            Argument vector buffer.
+ * @param[in]  recipients      Array of recipient key IDs or fingerprints (may be NULL if symmetric).
+ * @param[in]  recipient_count Number of recipients (0 for symmetric encryption).
+ * @param[in]  armor           True for ASCII-armored output.
+ * @param[in]  signer_fpr      Optional secret key fingerprint to also sign (NULL to skip).
+ * @param[in]  passphrase      Optional passphrase for symmetric or signing key.
+ * @param[in]  outfile         Optional destination file path (NULL to emit to stdout).
+ * @return Number of arguments populated.
+ */
+int gt_cmd_build_encrypt(const char *argv[GT_CMD_MAX_ARGS],
+                         const char *const recipients[], int recipient_count,
+                         bool armor, const char *signer_fpr,
+                         const char *passphrase, const char *outfile);
+
+/**
+ * @brief Build argument vector to decrypt PGP data from stdin or a file.
+ *
+ * @param[out] argv       Argument vector buffer.
+ * @param[in]  passphrase Optional passphrase (NULL or "" if unprotected/agent).
+ * @param[in]  infile     Optional input file path (NULL to read from stdin).
+ * @param[in]  outfile    Optional output file path (NULL to write to stdout).
+ * @return Number of arguments populated.
+ */
+int gt_cmd_build_decrypt(const char *argv[GT_CMD_MAX_ARGS],
+                         const char *passphrase,
+                         const char *infile, const char *outfile);
+
+/**
+ * @brief Build argument vector to sign a message from stdin (clearsign or detached).
+ *
+ * @param[out] argv       Argument vector buffer.
+ * @param[in]  signer_fpr Optional signing secret key fingerprint (NULL for default key).
+ * @param[in]  clearsign  True for --clearsign, false for armored --detach-sign.
+ * @param[in]  passphrase Optional secret key passphrase.
+ * @param[in]  outfile    Optional output file path (NULL to write to stdout).
+ * @return Number of arguments populated.
+ */
+int gt_cmd_build_sign_msg(const char *argv[GT_CMD_MAX_ARGS],
+                          const char *signer_fpr, bool clearsign,
+                          const char *passphrase, const char *outfile);
+
+/**
+ * @brief Build argument vector to verify a signed message (inline stdin or detached files).
+ *
+ * @param[out] argv      Argument vector buffer.
+ * @param[in]  sig_file  Optional detached signature or signed file path (NULL for stdin).
+ * @param[in]  data_file Optional signed data file when sig_file is detached (may be NULL).
+ * @return Number of arguments populated.
+ */
+int gt_cmd_build_verify_msg(const char *argv[GT_CMD_MAX_ARGS],
+                            const char *sig_file, const char *data_file);
+
 #endif /* GT_GPG_CMD_H */

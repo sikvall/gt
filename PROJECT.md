@@ -20,15 +20,15 @@ In addition to easing day-to-day operations, **a core objective of `gt` is educa
 >   - **F1** (or **Ctrl+G**): Open Help / Shortcut reference.
 >   - **Byobu / Terminal Multiplexer Rule**: Every function key (F-key) MUST have a corresponding **Ctrl-key alternative** so users inside Byobu, tmux, or screen can operate the TUI without multiplexer key conflicts.
 >   - **Direct Menu Access**: `ALT + First Letter` opens the specific menu directly (e.g. `Alt+F` for File, `Alt+S` for Settings).
->   - **Strict Menu Letter Rule**: No two menus may start with the same first letter:
->     - **F**ile (`Alt+F`)
->     - **E**dit (`Alt+E`)
->     - **K**eys (`Alt+K`)
+>   - **Strict Menu Letter Rule**: No two menus may start with the same first letter (ordered left-to-right):
 >     - **C**rypto (`Alt+C`)
+>     - **F**ile (`Alt+F`)
+>     - **K**eys (`Alt+K`)
 >     - **S**ettings (`Alt+S`)
 >     - **H**elp (`Alt+H`)
-> - **UI Design & Color Scheme**:
->   - **UEI-tema Default Theme** (ported from `sikvall/UEI-Logg`): 256-color Deep Navy workspace (`17`), Bright Sun-Yellow text (`221`), Forest Green section borders (`29`), Amber/Gold active frames (`178`), Crisp Chalk-White titles (`255`), Warm Orange (`208`) on Ocean Blue (`24`) selection bars, and Silver-Gray top bar (`250`) with Vivid Red hotkeys (`196`), falling back gracefully on 8-color terminals. Includes live interactive theme switching across 8 presets (`UEI-tema`, `Turbo Pascal`, `Arktisk Natt`, `Field Day`, `Solarized Dark`, `Dracula`, `Militärradio`, `Ambra`) via `Settings -> Color Preferences`.
+> - **UI Design, Dialog Forms & Color Scheme**:
+>   - **UEI-tema Default Theme** (ported from `sikvall/UEI-Logg`): 256-color Deep Navy workspace (`17`), Bright Sun-Yellow text (`221`), Forest Green section borders (`29`), Amber/Gold active frames (`178`), Crisp Chalk-White titles (`255`), Warm Orange (`208`) on Ocean Blue (`24`) selection bars, recessed Charcoal (`235`/`237`) input fields (`UI_COLOR_PAIR_FIELD_INACT` / `UI_COLOR_PAIR_FIELD_ACT`), and Silver-Gray top bar (`250`) with Vivid Red hotkeys (`196`).
+>   - **Dialog Form Alignment Standard**: Stacked `Keyword: <FIELD>` rows MUST right-justify keywords so the `:` aligns vertically (`ui_draw_field_label`), left-justify `<FIELD>` with a distinct visual background (`ui_draw_text_field` / `ui_draw_selector_field`), support `Tab` forward and `Shift+Tab` (`KEY_BTAB`) backward, and render `[ OK ]` and `[ Cancel ]` buttons at the bottom (`ui_draw_ok_cancel_buttons`).
 >   - **Mouse Support**: Full click hit-testing on top-bar menus, pull-down menu items, bottom status-bar shortcuts, and Key Manager rows/actions.
 >   - **UTF-8 Column Alignment**: Always use `gt_utf8_display_width()` / `gt_utf8_format_col()` (`src/ui/utf8_util.h`) instead of byte-based `strlen` / `printf("%-N.Ns")` when aligning columns containing multi-byte or wide UTF-8 characters (e.g., `Täpp`, `Åke`, `Öberg`, CJK).
 >   - **Top Menu Bar**: Displays application name and version (e.g., `gt 0.1.0 (unrel)`) on the left, followed by top-level menus.
@@ -104,7 +104,7 @@ In addition to easing day-to-day operations, **a core objective of `gt` is educa
 | **Quit** | `F10` or `F12` | `Ctrl+Q` or `Alt+X` | Exit application cleanly |
 | **Fullscreen** | `F11` | *(Reserved)* | **Ignored** by `gt` (reserved for window managers) |
 | **Help** | `F1` | `Ctrl+G` | View shortcuts and command reference |
-| **Direct Menus**| - | `Alt+<Letter>` | Direct dropdown (`Alt+F`, `Alt+E`, `Alt+K`, `Alt+C`, `Alt+S`, `Alt+H`) |
+| **Direct Menus**| - | `Alt+<Letter>` | Direct dropdown (`Alt+C`, `Alt+F`, `Alt+K`, `Alt+S`, `Alt+H`) |
 
 ---
 
@@ -164,18 +164,19 @@ gt/
   - Interactive Keyring Table View (`gt_key_view_render`) with `Up`/`Down`/`PgUp`/`PgDn` navigation, `Ins`/`Space`/`+`/`-`/`*` multi-selection (`[*]`), subkey inspector, and `[U]pdate` / `[E]xport` / `[D]elete` batch actions.
   - Borland Turbo Vision modal File Dialog (`gt_file_dialog_show`) with directory browsing, fnmatch globbing, and filename entry.
   - Comprehensive unit and integration test suite (`tests/test_main.c` / `make check`) running against isolated `GNUPGHOME`.
-- [ ] **Milestone 4: Embedded Notepad Editor & Crypto Operations**
-  - Multi-line text buffer with cursor navigation and basic editing.
-  - Encrypt/decrypt buffer actions with live CLI command preview.
+- [x] **Milestone 4: Embedded Notepad Editor & Crypto Operations**
+  - Rudimentary full-screen UTF-8 Markdown-aware editor (`src/ui/editor.c`) with live Markdown & OpenPGP armor syntax highlighting, line numbers, clipboard Cut/Copy/Paste, File Open/Save, and mouse positioning.
+  - Complete `Crypto` menu workflows (`src/ui/crypto_view.c` & `src/gpg/gpg_ops.c`): multi-recipient & symmetric Encrypt (`Ctrl+E`), Decrypt (`Ctrl+D`), Clearsign & Detached Sign (`Ctrl+B`), and inline/detached Verify (`Ctrl+Y`) with live `GPG $` CLI display.
 - [ ] **Milestone 5: Packaging & Distribution**
-  - Packaging scripts in `dist/` (e.g. source tarball creation, man pages).
+  - Packaging scripts in `dist/` (e.g. source tarball creation, release polish).
 
 ---
 
 ## Current Status
 
 - **Version**: `0.1.0 (unrel)`
-- **Key Management**: Complete (Creation, Import, Trust, Export, Sign, Delete, Revoke).
-- **File Dialog**: Complete (Modal directory browser, glob filtering, path resolution).
-- **Test Suite**: 54 / 54 tests passing (100%).
-- **Next Logical Step**: Milestone 4 — Embedded Notepad editor with Encrypt / Decrypt workflows.
+- **Key Management**: Complete (Creation, Import, Batch Trust, Batch Export, Sign, Batch Delete, Update Key Info, Revoke).
+- **Markdown Editor & Crypto**: Complete (Full-screen Markdown-aware editor, Encrypt, Decrypt, Sign, Verify).
+- **File Dialog & UI**: Complete (UEI-tema default + 8 themes, UTF-8 display-column alignment, mouse clicks).
+- **Test Suite**: 162 / 162 unit & isolated-`GNUPGHOME` integration tests passing (100%).
+- **Next Logical Step**: Milestone 5 — Settings dialogs (GPG path, keyserver, display options) & Packaging polish.

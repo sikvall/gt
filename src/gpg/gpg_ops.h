@@ -168,4 +168,90 @@ bool gt_ops_add_subkey(const char *fingerprint, const char *algo,
                        char *cmd_out, size_t cmd_cap,
                        char *err_out, size_t err_cap);
 
+/**
+ * @brief 9. Encrypt a plaintext buffer (recipient public-key or symmetric).
+ *
+ * @param[in]  plaintext       Input plaintext buffer.
+ * @param[in]  plain_len       Length of plaintext in bytes.
+ * @param[in]  recipients      Array of recipient fingerprints (NULL if symmetric).
+ * @param[in]  recipient_count Number of recipients (0 for symmetric encryption).
+ * @param[in]  signer_fpr      Optional secret key fingerprint to sign while encrypting.
+ * @param[in]  passphrase      Optional passphrase (used for symmetric or signing key).
+ * @param[out] out_armored     Receives dynamically allocated ASCII-armored PGP block (caller frees).
+ * @param[out] cmd_out         Optional buffer receiving executed CLI command.
+ * @param[in]  cmd_cap         Capacity of cmd_out.
+ * @param[out] err_out         Optional buffer receiving error details.
+ * @param[in]  err_cap         Capacity of err_out.
+ * @return true on success, false on error.
+ */
+bool gt_ops_encrypt_buffer(const char *plaintext, size_t plain_len,
+                           const char *const recipients[], int recipient_count,
+                           const char *signer_fpr, const char *passphrase,
+                           char **out_armored,
+                           char *cmd_out, size_t cmd_cap,
+                           char *err_out, size_t err_cap);
+
+/**
+ * @brief 10. Decrypt an ASCII-armored or binary PGP message buffer.
+ *
+ * @param[in]  ciphertext   Input PGP message buffer.
+ * @param[in]  cipher_len   Byte length of ciphertext buffer.
+ * @param[in]  passphrase   Optional secret key or symmetric passphrase.
+ * @param[out] out_plain    Receives dynamically allocated decrypted plaintext (caller frees).
+ * @param[out] out_plain_len Optional pointer receiving decrypted byte length.
+ * @param[out] sig_summary  Optional buffer receiving signature status if signed.
+ * @param[in]  sig_cap      Capacity of sig_summary.
+ * @param[out] cmd_out      Optional buffer receiving executed CLI command.
+ * @param[in]  cmd_cap      Capacity of cmd_out.
+ * @param[out] err_out      Optional buffer receiving error details.
+ * @param[in]  err_cap      Capacity of err_out.
+ * @return true on success, false on error.
+ */
+bool gt_ops_decrypt_buffer(const char *ciphertext, size_t cipher_len,
+                           const char *passphrase,
+                           char **out_plain, size_t *out_plain_len,
+                           char *sig_summary, size_t sig_cap,
+                           char *cmd_out, size_t cmd_cap,
+                           char *err_out, size_t err_cap);
+
+/**
+ * @brief 11. Sign a message buffer (clearsign or detached ASCII signature).
+ *
+ * @param[in]  plaintext   Input message buffer to sign.
+ * @param[in]  plain_len   Length of input message in bytes.
+ * @param[in]  signer_fpr  Optional secret key fingerprint (NULL for default secret key).
+ * @param[in]  clearsign   True for --clearsign, false for armored --detach-sign.
+ * @param[in]  passphrase  Optional secret key passphrase.
+ * @param[out] out_signed  Receives dynamically allocated signed output (caller frees).
+ * @param[out] cmd_out     Optional buffer receiving executed CLI command.
+ * @param[in]  cmd_cap     Capacity of cmd_out.
+ * @param[out] err_out     Optional buffer receiving error details.
+ * @param[in]  err_cap     Capacity of err_out.
+ * @return true on success, false on error.
+ */
+bool gt_ops_sign_buffer(const char *plaintext, size_t plain_len,
+                        const char *signer_fpr, bool clearsign,
+                        const char *passphrase,
+                        char **out_signed,
+                        char *cmd_out, size_t cmd_cap,
+                        char *err_out, size_t err_cap);
+
+/**
+ * @brief 12. Verify a signed message buffer or detached signature file.
+ *
+ * @param[in]  signed_buf  Inline/clearsigned message buffer (ignored if sig_file != NULL).
+ * @param[in]  signed_len  Length of signed_buf in bytes.
+ * @param[in]  sig_file    Optional path to signed file or detached .sig/.asc file.
+ * @param[in]  data_file   Optional path to data file when sig_file is a detached signature.
+ * @param[out] summary_out Buffer receiving human-readable signer & verification details.
+ * @param[in]  summary_cap Capacity of summary_out.
+ * @param[out] cmd_out     Optional buffer receiving executed CLI command.
+ * @param[in]  cmd_cap     Capacity of cmd_out.
+ * @return true if signature is cryptographically valid (GOODSIG), false otherwise.
+ */
+bool gt_ops_verify_signature(const char *signed_buf, size_t signed_len,
+                             const char *sig_file, const char *data_file,
+                             char *summary_out, size_t summary_cap,
+                             char *cmd_out, size_t cmd_cap);
+
 #endif /* GT_GPG_OPS_H */

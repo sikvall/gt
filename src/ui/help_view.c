@@ -2,9 +2,9 @@
  * @file help_view.c
  * @brief Implementation of the built-in multi-topic Help viewer and About box.
  *
- * Renders Borland Turbo Vision framed help dialogs with topic tabs and
- * keyboard scrolling. All topics are maintained in sync with the gt(1)
- * nroff/groff manual page.
+ * Renders UEI-tema framed help dialogs with topic tabs, mouse click tab
+ * switching, and keyboard scrolling. All topics are maintained strictly in
+ * sync with the gt(1) nroff/groff manual page.
  *
  * @author Anders Sikvall
  * @date 2026-11-27
@@ -32,28 +32,30 @@ static const char *const s_help_shortcuts[] = {
     "  Open Built-in Help  F1             Ctrl+G",
     "  WM Fullscreen       F11            (Reserved - ignored by gt)",
     "",
+    "=== FILE, EDITOR & CRYPTO QUICK SHORTCUTS ===",
+    "",
+    "  Ctrl+N : New Markdown message     Ctrl+E : Encrypt message",
+    "  Ctrl+O : Open file into editor    Ctrl+D : Decrypt message / file",
+    "  Ctrl+S : Save editor buffer       Ctrl+B : Sign message",
+    "  Ctrl+X : Cut current line         Ctrl+Y : Verify signature",
+    "  Ctrl+C : Copy entire buffer       Ctrl+V : Paste clipboard",
+    "",
     "=== DIRECT MENU ACCESS (ALT + FIRST LETTER) ===",
     "",
-    "  Every top-level menu starts with a unique letter:",
-    "    Alt+F : File      (New, Open, Save, Command Log, Exit)",
-    "    Alt+E : Edit      (Cut, Copy, Paste, Clear Buffer)",
-    "    Alt+K : Keys      (Public/Secret Keys, Import, Export, Generate)",
+    "  Every top-level menu starts with a unique letter (left to right):",
     "    Alt+C : Crypto    (Encrypt, Decrypt, Sign, Verify)",
+    "    Alt+F : File      (New, Open, Save, Command Log, Exit)",
+    "    Alt+K : Keys      (Public/Secret Keys, Import, Export, Generate)",
     "    Alt+S : Settings  (GPG Path, Keyserver, Display, Color Themes)",
-    "    Alt+H : Help      (Shortcuts, Key Management, GPG CLI, About)",
+    "    Alt+H : Help      (Shortcuts, Key Mgmt, Editor & Crypto, CLI)",
     "",
     "  Color Themes: UEI-tema is active by default (Navy, Sun-Yellow,",
     "  Forest Green, Amber). Open Alt+S -> C to live-preview 8 themes!",
     "",
-    "  Inside active menus: Left/Right switches menus, Up/Down selects",
-    "  items, Enter or highlighted letter executes, Esc/F9 closes.",
-    "  Mouse Support: Click any top-bar menu title to open its dropdown,",
-    "  click any dropdown item to execute it, or click outside to close.",
-    "",
     "=== SCREEN LAYOUT & SCALING (80x24 BASELINE) ===",
     "",
     "  Row 0        : Top Menu Bar with application name & version.",
-    "  Workspace    : Main Borland desktop, Key Manager, and dialogs.",
+    "  Workspace    : Markdown Editor, Key Manager, and modal dialogs.",
     "  Row LINES-2  : Live GPG Command Bar ('GPG $ ...') showing the",
     "                 latest executed gpg command so you learn the CLI!",
     "  Row LINES-1  : Bottom Status Line showing the result of the last",
@@ -61,7 +63,7 @@ static const char *const s_help_shortcuts[] = {
     "",
     "  80x24 Rule   : Full features are enabled at 80x24 or larger.",
     "                 Below 80x24, gt enters Compact Mode and hides",
-    "                 secondary hints/bars to preserve workspace room."
+    "                 secondary hints/gutters to preserve workspace room."
 };
 
 /* ========================================================================= */
@@ -92,28 +94,82 @@ static const char *const s_help_key_mgmt[] = {
     "                  bundle file via the File Dialog.",
     "    [D] / Del   : Delete selected key(s) ([y] current keyring view,",
     "                  or [a] delete both Secret + Public keys).",
-    "    [C] Create  : Generate a new RSA-3072 GPG keypair.",
-    "    [I] Import  : Import key file (*.asc / keyring) via File Dialog.",
+    "    [C] Create  : Generate a new RSA (2048/3072/4096) or Ed25519",
+    "                  keypair with interactive preset/calendar expiry.",
+    "    [I] Import  : Import any key file (* all files) via File Dialog.",
     "    [T] Trust   : Set Owner Trust (1=Undef..5=Ultimate) on selection.",
     "    [S] Sign    : Sign selected key(s) with your local secret key.",
     "    [R] Revoke  : Generate a revocation certificate (<ID>-revoke.asc).",
     "    [P] Preview : Open modal showing the full latest GPG command.",
     "    [Esc]       : Close Key Manager and return to desktop.",
     "",
-    "=== FILE DIALOG NAVIGATION ===",
+    "=== DIALOG FORMS & FILE DIALOG NAVIGATION ===",
     "",
-    "  Used whenever importing, exporting, opening, or saving files:",
-    "    Tab / Shift+Tab : Cycle focus between Directory/File List,",
-    "                      File Name input, [Open]/[Save], and [Cancel].",
-    "    Up / Down       : Highlight entries (PgUp/PgDn for pages).",
+    "  All dialogs align field labels on ':' with recessed visual fields:",
+    "    Tab / Shift+Tab : Move forward / backward across fields,",
+    "                      [ OK ], and [ Cancel ] buttons.",
+    "    Left / Right    : Cycle < selector > presets (e.g. Algorithm,",
+    "                      Expires: 30d/90d/6m/1y/2y/5y/Never/Custom).",
+    "    Expire Date box : Step +/-Day (Arrows), Month ([ ]), Year (< >),",
+    "                      or type a custom future YYYY-MM-DD directly.",
     "    Enter on [dir]  : Enter subdirectory or parent directory [..].",
-    "    Enter on file   : Populate File Name and jump to [Open]/[Save].",
-    "    File Name box   : Type or edit relative or absolute file paths.",
-    "    Esc             : Cancel file selection."
+    "    Enter on file   : Populate File Name and jump to [ OK ].",
+    "    Esc / [Cancel]  : Cancel dialog without applying changes."
 };
 
 /* ========================================================================= */
-/* Topic 3: Educational GPG Command-Line Guide                               */
+/* Topic 3: Markdown-Aware Editor & Crypto Menu Operations                   */
+/* ========================================================================= */
+static const char *const s_help_editor_crypto[] = {
+    "=== FULL-SCREEN MARKDOWN-AWARE EDITOR ===",
+    "",
+    "  Press Enter on the welcome screen, Ctrl+N (New), or Ctrl+O (Open)",
+    "  to enter the full-screen UTF-8 Markdown-aware editor.",
+    "",
+    "  Live Markdown & OpenPGP Syntax Highlighting:",
+    "    # .. ######       : Headings highlighted in Chalk-White & Amber",
+    "    ``` / ~~~         : Fenced code blocks highlighted as literal code",
+    "    `code`            : Inline code spans highlighted",
+    "    **bold** / *ital* : Strong & underlined inline emphasis",
+    "    > quote           : Blockquotes highlighted in green",
+    "    - / * / 1. / [x]  : Lists & task checkboxes highlighted",
+    "    [label](url)      : Markdown hyperlinks highlighted",
+    "    -----BEGIN PGP... : OpenPGP armor banners highlighted",
+    "",
+    "  Editing & Clipboard Keys:",
+    "    Arrows / Home / End / PgUp / PgDn : UTF-8 safe cursor navigation",
+    "    Mouse Left-Click                  : Position cursor or click bar",
+    "    Ctrl+X / Ctrl+K                   : Cut current line",
+    "    Ctrl+C                            : Copy entire buffer",
+    "    Ctrl+V / Ctrl+U                   : Paste clipboard at cursor",
+    "    Ctrl+S                            : Save buffer (.md / .asc)",
+    "    Esc                               : Hide editor (keeps text)",
+    "",
+    "=== CRYPTO MENU OPERATIONS (ALT+C) ===",
+    "",
+    "  1. Encrypt Message (Ctrl+E / Alt+C -> E):",
+    "     Encrypts editor text (or prompts to open a file if empty).",
+    "     - Mark multiple [x] public-key recipients with Space/Ins,",
+    "       or press F2 to switch to Symmetric passphrase encryption.",
+    "     - Optionally select a local secret key to sign simultaneously.",
+    "     - Outputs ASCII-armored PGP message into the editor.",
+    "",
+    "  2. Decrypt Message (Ctrl+D / Alt+C -> D):",
+    "     Decrypts an OpenPGP message in the editor or opens an encrypted",
+    "     .asc / .gpg file from disk directly into the Markdown editor,",
+    "     reporting embedded signature verification status if signed.",
+    "",
+    "  3. Sign Message (Ctrl+B / Alt+C -> S):",
+    "     Signs editor text with a local secret key as either human-",
+    "     readable Clearsign (--clearsign) or Detached Armored Signature.",
+    "",
+    "  4. Verify Sign (Ctrl+Y / Alt+C -> V):",
+    "     Verifies inline clearsigned text in the editor, a signed file,",
+    "     or a detached .sig/.asc signature + data file pair."
+};
+
+/* ========================================================================= */
+/* Topic 4: Educational GPG Command-Line Guide                               */
 /* ========================================================================= */
 static const char *const s_help_cli_guide[] = {
     "=== LEARNING GPG WITH GT ===",
@@ -122,33 +178,40 @@ static const char *const s_help_cli_guide[] = {
     "  shown on the 'GPG $' line right above the bottom status bar",
     "  (and in File -> Command Log / [P]review).",
     "",
-    "=== EQUIVALENT GPG CLI COMMANDS ===",
+    "=== MESSAGE CRYPTOGRAPHY CLI COMMANDS ===",
     "",
-    "  1. List Public / Secret Keys:",
+    "  1. Encrypt Message (Public-Key Multi-Recipient & Symmetric):",
+    "     gpg --armor --encrypt -r <FPR1> [-r <FPR2> ...] < msg.md",
+    "     gpg --armor --local-user <SIGNER> --sign --encrypt -r <FPR>",
+    "     gpg --armor --symmetric < msg.md",
+    "",
+    "  2. Decrypt Message / File:",
+    "     gpg --decrypt message.asc",
+    "",
+    "  3. Sign Message (Clearsign & Detached Signature):",
+    "     gpg --local-user <SIGNER_FPR> --clearsign < msg.md",
+    "     gpg --local-user <SIGNER_FPR> --armor --detach-sign < file",
+    "",
+    "  4. Verify Signature (Inline & Detached):",
+    "     gpg --verify signed_message.asc",
+    "     gpg --verify document.sig document.pdf",
+    "",
+    "=== KEY MANAGEMENT CLI COMMANDS ===",
+    "",
+    "  5. List / Create / Import / Batch Export Keys:",
     "     gpg --list-keys --fingerprint",
     "     gpg --list-secret-keys --fingerprint",
-    "",
-    "  2. Create a New Keypair:",
-    "     gpg --quick-generate-key \"Name <email>\" rsa3072 default 1y",
     "     gpg --batch --status-fd 3 --gen-key < params.txt",
-    "",
-    "  3. Import & Batch Export Keys (Single or Multiple Selected):",
     "     gpg --import keyfile.asc",
     "     gpg --armor --output keys.asc --export <FPR1> [<FPR2> ...]",
-    "     gpg --armor --output sec.asc --export-secret-keys <FPR1> [...]",
     "",
-    "  4. Update / Change Key Information:",
-    "     Add UID     : gpg --quick-add-uid <FPR> \"Name (Note) <email>\"",
-    "     Primary UID : gpg --quick-set-primary-uid <FPR> \"Name <email>\"",
-    "     Revoke UID  : gpg --quick-revoke-uid <FPR> \"Old <email>\"",
-    "     Set Expire  : gpg --quick-set-expire <FPR> 2y",
-    "     Subkey Exp  : gpg --quick-set-expire <FPR> 2y '*'",
-    "     Add Subkey  : gpg --quick-add-key <FPR> rsa3072 encr 1y",
-    "",
-    "  5. Set Owner Trust (Single or Batch via Pipe, 1..5):",
-    "     printf \"<FPR1>:5:\\n<FPR2>:4:\\n\" | gpg --import-ownertrust",
-    "",
-    "  6. Sign Keys / Delete Selected Keys / Revoke:",
+    "  6. Update Key Info / Owner Trust / Sign / Delete / Revoke:",
+    "     gpg --quick-add-uid <FPR> \"Name (Note) <email>\"",
+    "     gpg --quick-set-primary-uid <FPR> \"Name <email>\"",
+    "     gpg --quick-revoke-uid <FPR> \"Old <email>\"",
+    "     gpg --quick-set-expire <FPR> 2y ['*']",
+    "     gpg --quick-add-key <FPR> rsa3072 encr 1y",
+    "     printf \"<FPR1>:5:\\n\" | gpg --import-ownertrust",
     "     gpg --default-key <SIGNER_FPR> --quick-sign-key <TARGET_FPR>",
     "     gpg --batch --yes --delete-secret-keys <FPR1> [<FPR2> ...]",
     "     gpg --batch --yes --delete-keys <FPR1> [<FPR2> ...]",
@@ -160,9 +223,10 @@ static const char *const s_help_cli_guide[] = {
 };
 
 static const char *const s_topic_titles[GT_HELP_TOPIC_COUNT] = {
-    "1: Shortcuts & Layout",
-    "2: Key Mgmt & Files",
-    "3: GPG CLI Guide"
+    "1: Shortcuts",
+    "2: Key Mgmt",
+    "3: Editor & Crypto",
+    "4: GPG CLI"
 };
 
 const char *gt_help_get_topic_title(gt_help_topic_t topic)
@@ -192,6 +256,12 @@ const char *const *gt_help_get_topic_content(gt_help_topic_t topic, int *out_lin
             }
             return s_help_key_mgmt;
 
+        case GT_HELP_TOPIC_EDITOR_CRYPTO:
+            if (out_line_count) {
+                *out_line_count = (int)(sizeof(s_help_editor_crypto) / sizeof(s_help_editor_crypto[0]));
+            }
+            return s_help_editor_crypto;
+
         case GT_HELP_TOPIC_CLI_GUIDE:
             if (out_line_count) {
                 *out_line_count = (int)(sizeof(s_help_cli_guide) / sizeof(s_help_cli_guide[0]));
@@ -203,15 +273,6 @@ const char *const *gt_help_get_topic_content(gt_help_topic_t topic, int *out_lin
     }
 }
 
-/**
- * @brief Draw a clean single-line border around a rectangular window area on stdscr.
- */
-static void draw_box_frame(int y, int x, int h, int w, const char *title)
-{
-    ui_draw_framed_box(y, x, h, w, title, true);
-    attron(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
-}
-
 void gt_help_show(gt_help_topic_t initial_topic)
 {
     gt_help_topic_t cur_topic = initial_topic;
@@ -221,6 +282,7 @@ void gt_help_show(gt_help_topic_t initial_topic)
 
     int scroll = 0;
     bool open = true;
+    curs_set(0);
 
     while (open) {
         int term_lines = 0, term_cols = 0;
@@ -246,29 +308,27 @@ void gt_help_show(gt_help_topic_t initial_topic)
         if (scroll > max_scroll) scroll = max_scroll;
         if (scroll < 0) scroll = 0;
 
-        /* Paint window surface */
-        attron(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
-        for (int r = 0; r < win_h; r++) {
-            move(win_y + r, win_x);
-            for (int c = 0; c < win_w; c++) {
-                addch(' ');
-            }
-        }
+        ui_draw_framed_box(win_y, win_x, win_h, win_w,
+                           " gt Built-in Help & GPG Reference ", true);
 
-        draw_box_frame(win_y, win_x, win_h, win_w, " gt Built-in Help & GPG Reference ");
-
-        /* Render Topic Tabs on row win_y + 1 */
-        move(win_y + 1, win_x + 2);
+        /* Render Topic Tabs on row win_y + 1 and track column bounds for mouse clicks */
+        int tab_x_start[GT_HELP_TOPIC_COUNT];
+        int tab_x_end[GT_HELP_TOPIC_COUNT];
+        int cur_x = win_x + 2;
+        move(win_y + 1, cur_x);
         for (int t = 0; t < GT_HELP_TOPIC_COUNT; t++) {
             const char *ttitle = gt_help_get_topic_title((gt_help_topic_t)t);
+            tab_x_start[t] = cur_x;
             if ((gt_help_topic_t)t == cur_topic) {
-                attron(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD);
+                attrset(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD);
                 printw(" [%s] ", ttitle);
-                attroff(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD);
-                attron(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
+                cur_x += (int)strlen(ttitle) + 4;
             } else {
-                printw("  %s  ", ttitle);
+                attrset(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
+                printw(" %s ", ttitle);
+                cur_x += (int)strlen(ttitle) + 2;
             }
+            tab_x_end[t] = cur_x;
         }
 
         /* Horizontal separator under tabs in UEI forest-green */
@@ -300,13 +360,32 @@ void gt_help_show(gt_help_topic_t initial_topic)
 
         attrset(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
         mvprintw(footer_y, win_x + 2,
-                 "1-3/Tab/Left/Right: Topic | Up/Dn/PgUp/PgDn: Scroll (%d/%d) | Esc: Close",
+                 "1-4/Tab/Left/Right: Topic | Up/Dn/PgUp/PgDn: Scroll (%d/%d) | Esc: Close",
                  (total_lines > 0) ? (scroll + 1) : 0, total_lines);
-        attrset(A_NORMAL);
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_DEFAULT));
 
         refresh();
 
         int ch = getch();
+        if (ch == KEY_MOUSE) {
+            MEVENT mev;
+            if (getmouse(&mev) == OK &&
+                (mev.bstate & (BUTTON1_CLICKED | BUTTON1_PRESSED | BUTTON1_DOUBLE_CLICKED))) {
+                if (mev.y == win_y + 1) {
+                    for (int t = 0; t < GT_HELP_TOPIC_COUNT; t++) {
+                        if (mev.x >= tab_x_start[t] && mev.x < tab_x_end[t]) {
+                            cur_topic = (gt_help_topic_t)t;
+                            scroll = 0;
+                            break;
+                        }
+                    }
+                } else if (mev.y == footer_y) {
+                    open = false;
+                }
+            }
+            continue;
+        }
+
         switch (ch) {
             case 27: /* Esc */
             case 'q':
@@ -325,6 +404,10 @@ void gt_help_show(gt_help_topic_t initial_topic)
                 scroll = 0;
                 break;
             case '3':
+                cur_topic = GT_HELP_TOPIC_EDITOR_CRYPTO;
+                scroll = 0;
+                break;
+            case '4':
                 cur_topic = GT_HELP_TOPIC_CLI_GUIDE;
                 scroll = 0;
                 break;
@@ -393,29 +476,23 @@ void gt_help_show_about(void)
     int win_x = (term_cols - win_w) / 2;
     int win_y = (term_lines - win_h) / 2;
 
-    attron(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
-    for (int r = 0; r < win_h; r++) {
-        move(win_y + r, win_x);
-        for (int c = 0; c < win_w; c++) addch(' ');
-    }
+    curs_set(0);
+    ui_draw_framed_box(win_y, win_x, win_h, win_w, " About gt ", true);
 
-    draw_box_frame(win_y, win_x, win_h, win_w, " About gt ");
-
-    attron(A_BOLD);
+    attrset(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
     mvprintw(win_y + 2, win_x + 4, "%s - %s", GT_PROJECT_NAME, GT_PROJECT_DESC);
-    attroff(A_BOLD);
 
+    attrset(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
     mvprintw(win_y + 3, win_x + 4, "Version : %s", GT_VERSION_STRING);
     mvprintw(win_y + 4, win_x + 4, "Built   : %s %s", GT_BUILD_DATE, GT_BUILD_TIME);
     mvprintw(win_y + 5, win_x + 4, "Author  : Anders Sikvall");
-    mvaddstr(win_y + 7, win_x + 4, "An intuitive UTF-8 ncursesw TUI for GnuPG designed");
-    mvaddstr(win_y + 8, win_x + 4, "to simplify key management & teach the GPG CLI.");
+    mvaddstr(win_y + 7, win_x + 4, "UTF-8 ncursesw TUI with Markdown-aware editor for");
+    mvaddstr(win_y + 8, win_x + 4, "GnuPG key management, crypto & live CLI learning.");
     mvaddstr(win_y + 9, win_x + 4, "Manual  : man 1 gt   |   Help : F1 / Ctrl+G");
 
-    attron(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD);
+    attrset(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD);
     mvaddstr(win_y + 11, win_x + (win_w - 10) / 2, " [  OK  ] ");
-    attroff(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD);
-    attroff(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
+    attrset(COLOR_PAIR(UI_COLOR_PAIR_DEFAULT));
 
     refresh();
     getch();

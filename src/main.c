@@ -3,9 +3,10 @@
  * @brief Entry point, CLI flag handler, and main event loop for gt.
  *
  * Sets up the UTF-8 environment, handles standard --help/--version CLI flags,
- * initializes ncursesw with the Borland Turbo Vision color palette, hooks GPG
- * command execution into the educational command bar above the status line,
- * and routes keyboard events across menus, views, and help modals.
+ * initializes ncursesw with the UEI-tema color palette, hooks GPG command
+ * execution into the educational command bar above the status line, and routes
+ * keyboard and mouse events across menus, the Markdown editor, Key Manager,
+ * Crypto dialogs, and Help modals.
  *
  * @author Anders Sikvall
  * @date 2026-11-27
@@ -19,6 +20,8 @@
 #include "ui/status.h"
 #include "ui/menu.h"
 #include "ui/key_view.h"
+#include "ui/editor.h"
+#include "ui/crypto_view.h"
 #include "ui/help_view.h"
 
 #include <locale.h>
@@ -34,14 +37,17 @@ static void print_cli_help(const char *prog_name)
 {
     printf("Usage: %s [OPTION]\n\n", prog_name ? prog_name : GT_PROJECT_NAME);
     printf("%s (%s) - %s\n", GT_PROJECT_NAME, GT_VERSION_STRING, GT_PROJECT_DESC);
-    printf("A Borland-inspired UTF-8 Text User Interface (TUI) for GnuPG that\n");
-    printf("simplifies key management while teaching GPG command-line usage.\n\n");
+    printf("A Borland/UEI-styled UTF-8 Text User Interface (TUI) for GnuPG with a\n");
+    printf("Markdown-aware editor that teaches GPG command-line usage live.\n\n");
     printf("Options:\n");
     printf("  -h, --help      Display this help message and exit\n");
     printf("  -V, --version   Display version and build metadata and exit\n\n");
     printf("TUI Keybindings:\n");
     printf("  F9  / Ctrl+T    Activate top menu bar\n");
-    printf("  Alt+<Letter>    Open menu directly (Alt+F, E, K, C, S, H)\n");
+    printf("  Alt+<Letter>    Open menu directly (Alt+C, F, K, S, H)\n");
+    printf("  Ctrl+N / O / S  New / Open / Save Markdown or PGP message\n");
+    printf("  Ctrl+E / D      Encrypt / Decrypt message\n");
+    printf("  Ctrl+B / Y      Sign / Verify message\n");
     printf("  F1  / Ctrl+G    Open built-in Help & GPG CLI Reference\n");
     printf("  F10 / F12       Quit application (also Ctrl+Q or Alt+X)\n");
     printf("  F11             Reserved for window manager fullscreen (ignored)\n\n");
@@ -51,9 +57,6 @@ static void print_cli_help(const char *prog_name)
 /**
  * @brief Draw a centered welcome box in the client workspace when running in full resolution.
  *
- * Provides a clean Borland Turbo Vision framed card showing version, status,
- * and key navigation hints.
- *
  * @param[in] layout Current layout dimensions.
  */
 static void draw_welcome_dialog(const ui_layout_t *layout)
@@ -62,8 +65,8 @@ static void draw_welcome_dialog(const ui_layout_t *layout)
         return;
     }
 
-    int box_width  = 60;
-    int box_height = 11;
+    int box_width  = 64;
+    int box_height = 12;
     int box_x = (layout->cols - box_width) / 2;
     int box_y = layout->client_top + (layout->client_height - box_height) / 2;
 
@@ -75,28 +78,27 @@ static void draw_welcome_dialog(const ui_layout_t *layout)
     ui_draw_framed_box(box_y, box_x, box_height, box_width,
                        " gt - GPG Text User Interface ", true);
 
-    /* Body text */
     char ver_buf[64];
     snprintf(ver_buf, sizeof(ver_buf), "Version %s", GT_VERSION_STRING);
     int ver_x = box_x + (box_width - (int)strlen(ver_buf)) / 2;
-    attron(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
+    attrset(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
     mvaddstr(box_y + 2, ver_x, ver_buf);
-    attroff(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
 
-    const char *msg1 = "Press F9 (or Ctrl+T) or click top bar for Menus";
-    const char *msg2 = "Alt+K: Key Manager  |  Alt+S -> C: Color Themes";
-    const char *msg3 = "Watch the 'GPG $' bar below to learn GPG commands!";
-    const char *msg4 = "F1 / Ctrl+G: Built-in Help  |  F10 / F12 / Ctrl+Q: Quit";
+    const char *msg1 = "Enter / Ctrl+N: Open Markdown Editor  |  Ctrl+O: Open File";
+    const char *msg2 = "Ctrl+E: Encrypt | Ctrl+D: Decrypt | Ctrl+B: Sign | Ctrl+Y: Verify";
+    const char *msg3 = "Alt+K: Key Manager  |  Alt+S -> C: Color Themes";
+    const char *msg4 = "Watch the 'GPG $' bar below to learn GPG commands!";
+    const char *msg5 = "F9 / Ctrl+T: Menu  |  F1 / Ctrl+G: Help  |  F10 / F12: Quit";
 
-    attron(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
+    attrset(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
     mvaddstr(box_y + 4, box_x + (box_width - (int)strlen(msg1)) / 2, msg1);
     mvaddstr(box_y + 5, box_x + (box_width - (int)strlen(msg2)) / 2, msg2);
     mvaddstr(box_y + 6, box_x + (box_width - (int)strlen(msg3)) / 2, msg3);
-    attroff(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
+    mvaddstr(box_y + 7, box_x + (box_width - (int)strlen(msg4)) / 2, msg4);
 
-    attron(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
-    mvaddstr(box_y + 8, box_x + (box_width - (int)strlen(msg4)) / 2, msg4);
-    attroff(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
+    attrset(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
+    mvaddstr(box_y + 9, box_x + (box_width - (int)strlen(msg5)) / 2, msg5);
+    attrset(COLOR_PAIR(UI_COLOR_PAIR_DEFAULT));
 }
 
 /**
@@ -112,77 +114,75 @@ static bool handle_menu_action(ui_menu_action_t action)
             return false;
 
         case MENU_ACTION_FILE_NEW:
-            ui_status_set(UI_STATUS_INFO, "Action: New message buffer opened.");
+            gt_key_view_close();
+            gt_editor_action_new();
             break;
         case MENU_ACTION_FILE_OPEN:
-            ui_status_set(UI_STATUS_INFO, "Action: Open file selected.");
+            gt_key_view_close();
+            gt_editor_action_open();
             break;
         case MENU_ACTION_FILE_SAVE:
-            ui_status_set(UI_STATUS_INFO, "Action: Save message selected.");
+            gt_key_view_close();
+            gt_editor_open();
+            gt_editor_action_save();
             break;
         case MENU_ACTION_FILE_COMMAND_LOG:
             gt_key_view_action_preview_cmd();
             break;
 
-        case MENU_ACTION_EDIT_CUT:
-            ui_status_set(UI_STATUS_INFO, "Action: Cut to clipboard.");
-            break;
-        case MENU_ACTION_EDIT_COPY:
-            ui_status_set(UI_STATUS_INFO, "Action: Copy to clipboard.");
-            break;
-        case MENU_ACTION_EDIT_PASTE:
-            ui_status_set(UI_STATUS_INFO, "Action: Paste from clipboard.");
-            break;
-        case MENU_ACTION_EDIT_CLEAR:
-            ui_status_set(UI_STATUS_INFO, "Action: Buffer cleared.");
-            break;
-
         case MENU_ACTION_KEYS_LIST_PUB:
+            gt_editor_close();
             gt_key_view_open(false);
             break;
         case MENU_ACTION_KEYS_LIST_SEC:
+            gt_editor_close();
             gt_key_view_open(true);
             break;
         case MENU_ACTION_KEYS_SEARCH:
+            gt_editor_close();
             gt_key_view_open(false);
             break;
         case MENU_ACTION_KEYS_IMPORT:
             gt_key_view_action_import();
             break;
         case MENU_ACTION_KEYS_EXPORT:
+            gt_editor_close();
             if (!gt_key_view_is_open()) {
                 gt_key_view_open(false);
             }
             gt_key_view_action_export();
             break;
         case MENU_ACTION_KEYS_UPDATE:
+            gt_editor_close();
             if (!gt_key_view_is_open()) {
                 gt_key_view_open(false);
             }
             gt_key_view_action_update();
             break;
         case MENU_ACTION_KEYS_DELETE:
+            gt_editor_close();
             if (!gt_key_view_is_open()) {
                 gt_key_view_open(false);
             }
             gt_key_view_action_delete();
             break;
         case MENU_ACTION_KEYS_GENERATE:
+            gt_editor_close();
             gt_key_view_open(false);
             gt_key_view_action_create();
             break;
 
         case MENU_ACTION_CRYPTO_ENCRYPT:
-            ui_status_set(UI_STATUS_INFO, "Action: Encrypt message dialog.");
+            gt_crypto_action_encrypt();
             break;
         case MENU_ACTION_CRYPTO_DECRYPT:
-            ui_status_set(UI_STATUS_INFO, "Action: Decrypt message dialog.");
+            gt_crypto_action_decrypt();
             break;
         case MENU_ACTION_CRYPTO_SIGN:
-            ui_status_set(UI_STATUS_INFO, "Action: Sign message dialog.");
+            gt_crypto_action_sign();
             break;
         case MENU_ACTION_CRYPTO_VERIFY:
-            ui_status_set(UI_STATUS_INFO, "Action: Verify signature dialog.");
+            gt_crypto_action_verify();
             break;
 
         case MENU_ACTION_SETTINGS_GPG_PATH:
@@ -205,6 +205,9 @@ static bool handle_menu_action(ui_menu_action_t action)
             break;
         case MENU_ACTION_HELP_KEY_MGMT:
             gt_help_show(GT_HELP_TOPIC_KEY_MGMT);
+            break;
+        case MENU_ACTION_HELP_EDITOR_CRYPTO:
+            gt_help_show(GT_HELP_TOPIC_EDITOR_CRYPTO);
             break;
         case MENU_ACTION_HELP_CLI_GUIDE:
             gt_help_show(GT_HELP_TOPIC_CLI_GUIDE);
@@ -256,33 +259,44 @@ int main(int argc, char *argv[])
     /* Low ESC delay for responsive Alt+<Key> hotkeys without 1-second lag */
     set_escdelay(25);
 
-    /* 4. Initialize UI subsystems and bind live GPG command observer */
+    /* 4. Initialize UI subsystems, Markdown editor, and live GPG command observer */
     ui_colors_init();
     ui_status_init();
     ui_menu_init();
+    gt_editor_init();
     gt_gpg_set_cmd_hook(ui_status_set_command);
 
     ui_layout_t layout;
     ui_layout_update(&layout);
 
-    ui_status_set(UI_STATUS_INFO, "Welcome to %s %s. Press F1 (Ctrl+G) for Help.",
+    ui_status_set(UI_STATUS_INFO, "Welcome to %s %s. Press Enter for Editor, F1 for Help.",
                   GT_PROJECT_NAME, GT_VERSION_STRING);
 
     bool running = true;
 
     /* 5. Main Event Loop */
     while (running) {
-        /* Render components */
+        /* Render workspace and active view */
         ui_desktop_render(&layout);
 
         if (gt_key_view_is_open()) {
             gt_key_view_render(&layout);
+        } else if (gt_editor_is_open()) {
+            gt_editor_render(&layout);
         } else {
             draw_welcome_dialog(&layout);
         }
 
         ui_status_render(&layout);
         ui_menu_render(&layout);
+
+        /* Show blinking hardware cursor only when actively editing text */
+        if (gt_editor_is_open() && !ui_menu_is_active()) {
+            gt_editor_place_cursor(&layout);
+            curs_set(1);
+        } else {
+            curs_set(0);
+        }
 
         refresh();
 
@@ -337,9 +351,15 @@ int main(int argc, char *argv[])
                     }
                 }
 
-                /* Forward mouse click to open Key Manager if active */
+                /* Forward mouse click to open Key Manager, Editor, or Welcome card */
                 if (gt_key_view_is_open()) {
                     gt_key_view_handle_mouse(&layout, mev.x, mev.y, mev.bstate);
+                } else if (gt_editor_is_open()) {
+                    gt_editor_handle_mouse(&layout, mev.x, mev.y, mev.bstate);
+                } else if ((mev.bstate & click_mask) &&
+                           mev.y >= layout.client_top && mev.y <= layout.client_bottom) {
+                    gt_editor_open();
+                    ui_status_set(UI_STATUS_INFO, "Markdown Editor opened. Type message or press Ctrl+O to load file.");
                 }
             }
             continue;
@@ -351,14 +371,47 @@ int main(int argc, char *argv[])
             running = handle_menu_action(action);
             continue;
         }
+        if (ui_menu_is_active()) {
+            continue;
+        }
 
-        /* If menu did not consume key and key view is open, handle key view input */
-        if (!ui_menu_is_active() && gt_key_view_is_open()) {
-            gt_key_view_handle_key(ch);
+        /* Route input to active view (Key Manager, Markdown Editor, or Desktop) */
+        if (gt_key_view_is_open()) {
+            /* Allow quick global Ctrl shortcuts to jump from Key Manager to Editor/Crypto */
+            if (ch == 14)      handle_menu_action(MENU_ACTION_FILE_NEW);
+            else if (ch == 15) handle_menu_action(MENU_ACTION_FILE_OPEN);
+            else if (ch == 5)  handle_menu_action(MENU_ACTION_CRYPTO_ENCRYPT);
+            else if (ch == 4)  handle_menu_action(MENU_ACTION_CRYPTO_DECRYPT);
+            else               gt_key_view_handle_key(ch);
+        } else if (gt_editor_is_open()) {
+            gt_editor_handle_key(ch);
+        } else {
+            /* Desktop welcome screen shortcuts */
+            if (ch == '\n' || ch == '\r' || ch == KEY_ENTER || ch == 'e' || ch == 'E') {
+                gt_editor_open();
+                ui_status_set(UI_STATUS_INFO,
+                              "Markdown Editor opened. Type text or press Ctrl+O to open a file.");
+            } else if (ch == 14) {
+                handle_menu_action(MENU_ACTION_FILE_NEW);
+            } else if (ch == 15) {
+                handle_menu_action(MENU_ACTION_FILE_OPEN);
+            } else if (ch == 19) {
+                handle_menu_action(MENU_ACTION_FILE_SAVE);
+            } else if (ch == 5) {
+                handle_menu_action(MENU_ACTION_CRYPTO_ENCRYPT);
+            } else if (ch == 4) {
+                handle_menu_action(MENU_ACTION_CRYPTO_DECRYPT);
+            } else if (ch == 2) {
+                handle_menu_action(MENU_ACTION_CRYPTO_SIGN);
+            } else if (ch == 25) {
+                handle_menu_action(MENU_ACTION_CRYPTO_VERIFY);
+            }
         }
     }
 
-    /* 6. Clean up ncurses environment before returning to shell */
+    /* 6. Clean up editor memory and ncurses environment before returning to shell */
+    gt_editor_free();
+    curs_set(1);
     endwin();
 
     return 0;

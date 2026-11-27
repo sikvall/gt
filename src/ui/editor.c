@@ -1,0 +1,1435 @@
+/**
+ * @file editor.c
+ * @brief Implementation of the full-screen UTF-8 Markdown-aware text editor.
+ *
+ * Implements dynamic line management, UTF-8 codepoint-safe editing, live
+ * Markdown and OpenPGP armor syntax highlighting, mouse cursor placement,
+ * file Open/Save integration, and direct Crypto shortcut bindings.
+ *
+ * @author Anders Sikvall
+ * @date 2026-11-27
+ */
+
+#include "ui/editor.h"
+#include "ui/colors.h"
+#include "ui/status.h"
+#include "ui/file_dialog.h"
+#include "ui/crypto_view.h"
+#include "ui/utf8_util.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <curses.h>
+
+/**
+ * @brief Internal state of the full-screen Markdown editor singleton.
+ */
+typedef struct {
+    bool is_initialized;     /**< True once initial line array is allocated */
+    bool is_open;            /**< True when editor occupies client workspace */
+    bool is_modified;        /**< True when buffer has unsaved changes */
+    char filepath[512];      /**< Associated file path, or "" if untitled */
+    char **lines;            /**< Dynamic array of null-terminated UTF-8 lines */
+    int line_count;          /**< Active line count (always >= 1 when initialized) */
+    int line_cap;            /**< Allocated capacity of lines pointer array */
+    int cur_row;             /**< 0-based cursor line index */
+    size_t cur_col_byte;     /**< Byte offset of cursor within lines[cur_row] */
+    int scroll_row;          /**< Top visible 0-based line index */
+    int scroll_col;          /**< Horizontal display-column scroll offset */
+    char *clipboard;         /**< Internal UTF-8 clipboard buffer */
+} gt_editor_state_t;
+
+static gt_editor_state_t s_ed;
+
+/* ==========================================================================
+ * UTF-8 Codepoint Boundary & Display-Column Helpers
+ * ========================================================================== */
+
+/**
+ * @brief Determine byte length (1..4) of the UTF-8 sequence starting at @p s.
+ */
+static size_t utf8_seq_len(const char *s)
+{
+    unsigned char b = (unsigned char)s[0];
+    if (b == 0) return 0;
+    if (b < 0x80) return 1;
+    if ((b & 0xE0) == 0xC0) {
+        if ((s[1] & 0xC0) == 0x80) return 2;
+        return 1;
+    }
+    if ((b & 0xF0) == 0xE0) {
+        if ((s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80) return 3;
+        return 1;
+    }
+    if ((b & 0xF8) == 0xF0) {
+        if ((s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80 &&
+            (s[3] & 0xC0) == 0x80) return 4;
+        return 1;
+    }
+    return 1;
+}
+
+/**
+ * @brief Measure terminal display columns occupied by the codepoint at @p s.
+ */
+static int utf8_char_cols(const char *s, size_t *out_bytes)
+{
+    size_t n = utf8_seq_len(s);
+    if (out_bytes) *out_bytes = n;
+    if (n == 0) return 0;
+
+    char tmp[5];
+    memcpy(tmp, s, n);
+    tmp[n] = '\0';
+    int w = gt_utf8_display_width(tmp);
+    return (w > 0) ? w : 1;
+}
+
+/**
+ * @brief Step backward to the start of the previous UTF-8 codepoint in @p line.
+ */
+static size_t utf8_prev_offset(const char *line, size_t pos)
+{
+    if (!line || pos == 0) return 0;
+    size_t len = strlen(line);
+    if (pos > len) pos = len;
+    pos--;
+    while (pos > 0 && (((unsigned char)line[pos] & 0xC0) == 0x80)) {
+        pos--;
+    }
+    return pos;
+}
+
+/**
+ * @brief Step forward past the UTF-8 codepoint at @p pos in @p line.
+ */
+static size_t utf8_next_offset(const char *line, size_t pos)
+{
+    if (!line) return 0;
+    size_t len = strlen(line);
+    if (pos >= len) return len;
+    size_t adv = utf8_seq_len(line + pos);
+    return (pos + adv <= len) ? (pos + adv) : len;
+}
+
+/**
+ * @brief Compute display-column X offset corresponding to byte offset @p byte_pos.
+ */
+static int byte_to_display_col(const char *line, size_t byte_pos)
+{
+    if (!line || byte_pos == 0) return 0;
+    size_t len = strlen(line);
+    if (byte_pos > len) byte_pos = len;
+
+    int cols = 0;
+    size_t i = 0;
+    while (i < byte_pos) {
+        size_t adv = 0;
+        cols += utf8_char_cols(line + i, &adv);
+        if (adv == 0) break;
+        i += adv;
+    }
+    return cols;
+}
+
+/**
+ * @brief Convert a target display column back to the nearest valid UTF-8 byte offset.
+ */
+static size_t display_col_to_byte(const char *line, int target_col)
+{
+    if (!line || target_col <= 0) return 0;
+    int cols = 0;
+    size_t i = 0;
+    while (line[i] != '\0') {
+        size_t adv = 0;
+        int w = utf8_char_cols(line + i, &adv);
+        if (adv == 0) break;
+        if (cols + w > target_col) {
+            break;
+        }
+        cols += w;
+        i += adv;
+    }
+    return i;
+}
+
+/* ==========================================================================
+ * Dynamic Line Array Operations
+ * ========================================================================== */
+
+/**
+ * @brief Duplicate a byte slice as a null-terminated heap string.
+ */
+static char *dup_slice(const char *src, size_t len)
+{
+    char *p = (char *)malloc(len + 1);
+    if (!p) return NULL;
+    if (len > 0 && src) {
+        memcpy(p, src, len);
+        /* Sanitize any embedded NUL or CR bytes so C-string invariants hold */
+        for (size_t i = 0; i < len; i++) {
+            if (p[i] == '\0' || p[i] == '\r') {
+                p[i] = ' ';
+            }
+        }
+    }
+    p[len] = '\0';
+    return p;
+}
+
+/**
+ * @brief Ensure the line pointer array can hold at least @p needed lines.
+ */
+static bool ensure_line_cap(int needed)
+{
+    if (needed <= s_ed.line_cap) {
+        return true;
+    }
+    int new_cap = (s_ed.line_cap > 0) ? (s_ed.line_cap * 2) : 64;
+    while (new_cap < needed) {
+        new_cap *= 2;
+    }
+    char **new_lines = (char **)realloc(s_ed.lines, (size_t)new_cap * sizeof(char *));
+    if (!new_lines) {
+        return false;
+    }
+    s_ed.lines = new_lines;
+    s_ed.line_cap = new_cap;
+    return true;
+}
+
+/**
+ * @brief Free all lines in the buffer without freeing the clipboard.
+ */
+static void free_all_lines(void)
+{
+    if (s_ed.lines) {
+        for (int i = 0; i < s_ed.line_count; i++) {
+            free(s_ed.lines[i]);
+        }
+        free(s_ed.lines);
+        s_ed.lines = NULL;
+    }
+    s_ed.line_count = 0;
+    s_ed.line_cap = 0;
+}
+
+/**
+ * @brief Insert a newly allocated line at @p idx (0..line_count).
+ */
+static bool insert_line_at(int idx, const char *src, size_t len)
+{
+    if (idx < 0 || idx > s_ed.line_count) return false;
+    if (!ensure_line_cap(s_ed.line_count + 1)) return false;
+
+    char *copy = dup_slice(src, len);
+    if (!copy) return false;
+
+    if (idx < s_ed.line_count) {
+        memmove(&s_ed.lines[idx + 1], &s_ed.lines[idx],
+                (size_t)(s_ed.line_count - idx) * sizeof(char *));
+    }
+    s_ed.lines[idx] = copy;
+    s_ed.line_count++;
+    return true;
+}
+
+/**
+ * @brief Remove the line at @p idx, preserving at least 1 empty line in buffer.
+ */
+static void remove_line_at(int idx)
+{
+    if (idx < 0 || idx >= s_ed.line_count) return;
+    if (s_ed.line_count == 1) {
+        s_ed.lines[0][0] = '\0';
+        s_ed.cur_row = 0;
+        s_ed.cur_col_byte = 0;
+        return;
+    }
+
+    free(s_ed.lines[idx]);
+    if (idx + 1 < s_ed.line_count) {
+        memmove(&s_ed.lines[idx], &s_ed.lines[idx + 1],
+                (size_t)(s_ed.line_count - idx - 1) * sizeof(char *));
+    }
+    s_ed.line_count--;
+    if (s_ed.cur_row >= s_ed.line_count) {
+        s_ed.cur_row = s_ed.line_count - 1;
+    }
+}
+
+/**
+ * @brief Insert raw bytes into lines[row] at byte offset @p byte_pos.
+ */
+static bool insert_bytes_in_line(int row, size_t byte_pos, const char *ins, size_t ins_len)
+{
+    if (row < 0 || row >= s_ed.line_count || ins_len == 0) return true;
+    char *old = s_ed.lines[row];
+    size_t old_len = strlen(old);
+    if (byte_pos > old_len) byte_pos = old_len;
+
+    char *updated = (char *)malloc(old_len + ins_len + 1);
+    if (!updated) return false;
+
+    memcpy(updated, old, byte_pos);
+    memcpy(updated + byte_pos, ins, ins_len);
+    memcpy(updated + byte_pos + ins_len, old + byte_pos, old_len - byte_pos + 1);
+
+    free(old);
+    s_ed.lines[row] = updated;
+    return true;
+}
+
+/**
+ * @brief Delete @p del_len bytes starting at @p byte_pos inside lines[row].
+ */
+static void erase_bytes_in_line(int row, size_t byte_pos, size_t del_len)
+{
+    if (row < 0 || row >= s_ed.line_count || del_len == 0) return;
+    char *line = s_ed.lines[row];
+    size_t len = strlen(line);
+    if (byte_pos >= len) return;
+    if (byte_pos + del_len > len) {
+        del_len = len - byte_pos;
+    }
+    memmove(line + byte_pos, line + byte_pos + del_len, len - byte_pos - del_len + 1);
+}
+
+/**
+ * @brief Split lines[cur_row] at cur_col_byte (handling Enter key).
+ */
+static void split_current_line(void)
+{
+    char *cur = s_ed.lines[s_ed.cur_row];
+    size_t len = strlen(cur);
+    if (s_ed.cur_col_byte > len) s_ed.cur_col_byte = len;
+
+    const char *tail = cur + s_ed.cur_col_byte;
+    size_t tail_len = len - s_ed.cur_col_byte;
+
+    if (insert_line_at(s_ed.cur_row + 1, tail, tail_len)) {
+        /* Re-fetch pointer in case insert_line_at reallocated s_ed.lines */
+        s_ed.lines[s_ed.cur_row][s_ed.cur_col_byte] = '\0';
+        s_ed.cur_row++;
+        s_ed.cur_col_byte = 0;
+        s_ed.is_modified = true;
+    }
+}
+
+/**
+ * @brief Join lines[row + 1] onto the end of lines[row].
+ */
+static void join_with_next_line(int row)
+{
+    if (row < 0 || row + 1 >= s_ed.line_count) return;
+    const char *next = s_ed.lines[row + 1];
+    size_t cur_len = strlen(s_ed.lines[row]);
+    size_t next_len = strlen(next);
+
+    if (insert_bytes_in_line(row, cur_len, next, next_len)) {
+        remove_line_at(row + 1);
+        s_ed.is_modified = true;
+    }
+}
+
+/* ==========================================================================
+ * Lifecycle, Buffer & File I/O API
+ * ========================================================================== */
+
+void gt_editor_init(void)
+{
+    free_all_lines();
+    s_ed.filepath[0] = '\0';
+    s_ed.is_modified = false;
+    s_ed.cur_row = 0;
+    s_ed.cur_col_byte = 0;
+    s_ed.scroll_row = 0;
+    s_ed.scroll_col = 0;
+    insert_line_at(0, "", 0);
+    s_ed.is_initialized = true;
+}
+
+void gt_editor_free(void)
+{
+    free_all_lines();
+    free(s_ed.clipboard);
+    s_ed.clipboard = NULL;
+    s_ed.is_open = false;
+    s_ed.is_initialized = false;
+}
+
+static void ensure_init(void)
+{
+    if (!s_ed.is_initialized || s_ed.line_count <= 0) {
+        gt_editor_init();
+    }
+}
+
+bool gt_editor_is_open(void)
+{
+    return s_ed.is_open;
+}
+
+void gt_editor_open(void)
+{
+    ensure_init();
+    s_ed.is_open = true;
+}
+
+void gt_editor_close(void)
+{
+    s_ed.is_open = false;
+}
+
+bool gt_editor_is_empty(void)
+{
+    ensure_init();
+    for (int i = 0; i < s_ed.line_count; i++) {
+        for (const char *p = s_ed.lines[i]; *p != '\0'; p++) {
+            if (!isspace((unsigned char)*p)) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+bool gt_editor_is_modified(void)
+{
+    return s_ed.is_modified;
+}
+
+const char *gt_editor_get_filepath(void)
+{
+    return s_ed.filepath;
+}
+
+bool gt_editor_set_text(const char *text, size_t len)
+{
+    free_all_lines();
+    s_ed.cur_row = 0;
+    s_ed.cur_col_byte = 0;
+    s_ed.scroll_row = 0;
+    s_ed.scroll_col = 0;
+
+    if (!text || len == 0) {
+        bool ok = insert_line_at(0, "", 0);
+        s_ed.is_initialized = ok;
+        s_ed.is_modified = false;
+        return ok;
+    }
+
+    size_t start = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (text[i] == '\n') {
+            size_t seg_len = i - start;
+            if (seg_len > 0 && text[start + seg_len - 1] == '\r') {
+                seg_len--;
+            }
+            if (!insert_line_at(s_ed.line_count, text + start, seg_len)) {
+                return false;
+            }
+            start = i + 1;
+        }
+    }
+
+    /* Handle final line segment if text did not end with '\n', or if empty */
+    if (start < len) {
+        size_t seg_len = len - start;
+        if (seg_len > 0 && text[start + seg_len - 1] == '\r') {
+            seg_len--;
+        }
+        if (!insert_line_at(s_ed.line_count, text + start, seg_len)) {
+            return false;
+        }
+    } else if (s_ed.line_count == 0) {
+        if (!insert_line_at(0, "", 0)) {
+            return false;
+        }
+    }
+
+    s_ed.is_initialized = true;
+    s_ed.is_modified = false;
+    return true;
+}
+
+char *gt_editor_get_text(size_t *out_len)
+{
+    ensure_init();
+    size_t total = 0;
+    for (int i = 0; i < s_ed.line_count; i++) {
+        total += strlen(s_ed.lines[i]) + 1; /* +1 for '\n' */
+    }
+
+    char *buf = (char *)malloc(total + 1);
+    if (!buf) {
+        if (out_len) *out_len = 0;
+        return NULL;
+    }
+
+    size_t pos = 0;
+    for (int i = 0; i < s_ed.line_count; i++) {
+        size_t l = strlen(s_ed.lines[i]);
+        memcpy(buf + pos, s_ed.lines[i], l);
+        pos += l;
+        /* Append newline after every line except a sole empty line */
+        if (s_ed.line_count > 1 || l > 0) {
+            buf[pos++] = '\n';
+        }
+    }
+    buf[pos] = '\0';
+    if (out_len) *out_len = pos;
+    return buf;
+}
+
+bool gt_editor_load_file(const char *filepath)
+{
+    if (!filepath || filepath[0] == '\0') return false;
+    FILE *fp = fopen(filepath, "rb");
+    if (!fp) return false;
+
+    if (fseek(fp, 0, SEEK_END) != 0) {
+        fclose(fp);
+        return false;
+    }
+    long fsize = ftell(fp);
+    if (fsize < 0) {
+        fclose(fp);
+        return false;
+    }
+    rewind(fp);
+
+    char *raw = (char *)malloc((size_t)fsize + 1);
+    if (!raw) {
+        fclose(fp);
+        return false;
+    }
+
+    size_t nread = fread(raw, 1, (size_t)fsize, fp);
+    fclose(fp);
+    raw[nread] = '\0';
+
+    bool ok = gt_editor_set_text(raw, nread);
+    free(raw);
+
+    if (ok) {
+        snprintf(s_ed.filepath, sizeof(s_ed.filepath), "%s", filepath);
+        s_ed.is_modified = false;
+    }
+    return ok;
+}
+
+bool gt_editor_save_file(const char *filepath)
+{
+    if (!filepath || filepath[0] == '\0') return false;
+    size_t len = 0;
+    char *text = gt_editor_get_text(&len);
+    if (!text) return false;
+
+    FILE *fp = fopen(filepath, "wb");
+    if (!fp) {
+        free(text);
+        return false;
+    }
+
+    size_t written = (len > 0) ? fwrite(text, 1, len, fp) : 0;
+    fclose(fp);
+    free(text);
+
+    if (written != len) {
+        return false;
+    }
+
+    snprintf(s_ed.filepath, sizeof(s_ed.filepath), "%s", filepath);
+    s_ed.is_modified = false;
+    return true;
+}
+
+/* ==========================================================================
+ * Interactive Menu & Toolbar Actions
+ * ========================================================================== */
+
+void gt_editor_action_new(void)
+{
+    gt_editor_init();
+    s_ed.is_open = true;
+    ui_status_set(UI_STATUS_INFO,
+                  "New Markdown message buffer opened. Type text or press Ctrl+E to Encrypt.");
+}
+
+void gt_editor_action_open(void)
+{
+    char *path = gt_file_dialog_show(GT_FILE_DIALOG_OPEN,
+                                     "Open Markdown / PGP Message File", "*", "");
+    if (!path) {
+        ui_status_set(UI_STATUS_INFO, "Open file cancelled.");
+        return;
+    }
+
+    if (gt_editor_load_file(path)) {
+        s_ed.is_open = true;
+        ui_status_set(UI_STATUS_SUCCESS, "Loaded %s (%d lines).", path, s_ed.line_count);
+    } else {
+        ui_status_set(UI_STATUS_ERROR, "Failed to read file: %s", path);
+    }
+    free(path);
+}
+
+void gt_editor_action_save(void)
+{
+    ensure_init();
+    /* Suggest .asc when buffer starts with PGP armor, otherwise .md */
+    const char *def_name = "message.md";
+    if (s_ed.filepath[0] != '\0') {
+        const char *slash = strrchr(s_ed.filepath, '/');
+        def_name = slash ? (slash + 1) : s_ed.filepath;
+    } else if (s_ed.line_count > 0 &&
+               strncmp(s_ed.lines[0], "-----BEGIN PGP ", 15) == 0) {
+        def_name = "message.asc";
+    }
+
+    char *path = gt_file_dialog_show(GT_FILE_DIALOG_SAVE,
+                                     "Save Message / PGP Output", "*", def_name);
+    if (!path) {
+        ui_status_set(UI_STATUS_INFO, "Save cancelled.");
+        return;
+    }
+
+    if (gt_editor_save_file(path)) {
+        ui_status_set(UI_STATUS_SUCCESS, "Saved %d lines to %s", s_ed.line_count, path);
+    } else {
+        ui_status_set(UI_STATUS_ERROR, "Failed to write file: %s", path);
+    }
+    free(path);
+}
+
+void gt_editor_action_cut(void)
+{
+    ensure_init();
+    const char *line = s_ed.lines[s_ed.cur_row];
+    free(s_ed.clipboard);
+    size_t len = strlen(line);
+    s_ed.clipboard = (char *)malloc(len + 2);
+    if (s_ed.clipboard) {
+        memcpy(s_ed.clipboard, line, len);
+        s_ed.clipboard[len] = '\n';
+        s_ed.clipboard[len + 1] = '\0';
+    }
+
+    remove_line_at(s_ed.cur_row);
+    size_t new_len = strlen(s_ed.lines[s_ed.cur_row]);
+    if (s_ed.cur_col_byte > new_len) {
+        s_ed.cur_col_byte = new_len;
+    }
+    s_ed.is_modified = true;
+    ui_status_set(UI_STATUS_INFO, "Cut line %d to clipboard.", s_ed.cur_row + 1);
+}
+
+void gt_editor_action_copy(void)
+{
+    ensure_init();
+    size_t len = 0;
+    char *all = gt_editor_get_text(&len);
+    if (!all) return;
+
+    free(s_ed.clipboard);
+    s_ed.clipboard = all;
+    ui_status_set(UI_STATUS_SUCCESS, "Copied entire buffer (%zu bytes) to clipboard.", len);
+}
+
+/**
+ * @brief Insert a multi-line UTF-8 string at the current cursor position.
+ */
+static void insert_multiline_at_cursor(const char *str)
+{
+    if (!str || str[0] == '\0') return;
+    const char *p = str;
+    while (*p != '\0') {
+        const char *nl = strchr(p, '\n');
+        size_t chunk_len = nl ? (size_t)(nl - p) : strlen(p);
+        if (chunk_len > 0 && p[chunk_len - 1] == '\r') {
+            chunk_len--;
+        }
+        if (chunk_len > 0) {
+            if (insert_bytes_in_line(s_ed.cur_row, s_ed.cur_col_byte, p, chunk_len)) {
+                s_ed.cur_col_byte += chunk_len;
+                s_ed.is_modified = true;
+            }
+        }
+        if (nl) {
+            split_current_line();
+            p = nl + 1;
+        } else {
+            break;
+        }
+    }
+}
+
+void gt_editor_action_paste(void)
+{
+    ensure_init();
+    if (!s_ed.clipboard || s_ed.clipboard[0] == '\0') {
+        ui_status_set(UI_STATUS_WARN, "Clipboard is empty.");
+        return;
+    }
+    insert_multiline_at_cursor(s_ed.clipboard);
+    ui_status_set(UI_STATUS_SUCCESS, "Pasted from clipboard.");
+}
+
+void gt_editor_action_clear(void)
+{
+    free_all_lines();
+    insert_line_at(0, "", 0);
+    s_ed.cur_row = 0;
+    s_ed.cur_col_byte = 0;
+    s_ed.scroll_row = 0;
+    s_ed.scroll_col = 0;
+    s_ed.is_modified = true;
+    ui_status_set(UI_STATUS_INFO, "Editor buffer cleared.");
+}
+
+/* ==========================================================================
+ * Markdown & OpenPGP Syntax Highlighting Engine
+ * ========================================================================== */
+
+gt_md_line_kind_t gt_editor_classify_md_line(const char *line, bool in_code_fence)
+{
+    if (!line) {
+        return in_code_fence ? GT_MD_LINE_CODE_BODY : GT_MD_LINE_NORMAL;
+    }
+
+    /* Skip up to 3 leading spaces per CommonMark block rules */
+    const char *p = line;
+    int lead = 0;
+    while (*p == ' ' && lead < 3) {
+        p++;
+        lead++;
+    }
+
+    /* 1. Fenced code block delimiter (``` or ~~~) opens or closes fence */
+    if (strncmp(p, "```", 3) == 0 || strncmp(p, "~~~", 3) == 0) {
+        return GT_MD_LINE_CODE_FENCE;
+    }
+
+    /* 2. Lines inside an active code fence are literal code body */
+    if (in_code_fence) {
+        return GT_MD_LINE_CODE_BODY;
+    }
+
+    /* 3. OpenPGP ASCII-Armor header / footer banners */
+    if (strncmp(line, "-----BEGIN PGP ", 15) == 0 ||
+        strncmp(line, "-----END PGP ", 13) == 0) {
+        return GT_MD_LINE_PGP_HEADER;
+    }
+
+    /* 4. ATX Headings: 1..6 '#' characters followed by space or end-of-line */
+    if (*p == '#') {
+        int hashes = 0;
+        while (p[hashes] == '#' && hashes <= 6) {
+            hashes++;
+        }
+        if (hashes >= 1 && hashes <= 6 && (p[hashes] == ' ' || p[hashes] == '\0')) {
+            return GT_MD_LINE_HEADING;
+        }
+    }
+
+    /* 5. Thematic Horizontal Rules: 3+ matching '-', '*', or '_' (plus optional spaces) */
+    if (*p == '-' || *p == '*' || *p == '_') {
+        char rule_ch = *p;
+        int count = 0;
+        bool valid_rule = true;
+        for (const char *r = p; *r != '\0'; r++) {
+            if (*r == rule_ch) {
+                count++;
+            } else if (*r != ' ') {
+                valid_rule = false;
+                break;
+            }
+        }
+        if (valid_rule && count >= 3) {
+            return GT_MD_LINE_HRULE;
+        }
+    }
+
+    /* 6. Blockquotes: optional indentation followed by '>' */
+    const char *q = line;
+    while (*q == ' ' || *q == '\t') q++;
+    if (*q == '>') {
+        return GT_MD_LINE_BLOCKQUOTE;
+    }
+
+    /* 7. Unordered (-, *, +) and Ordered (1. / 1)) Lists */
+    if ((*q == '-' || *q == '*' || *q == '+') && q[1] == ' ') {
+        return GT_MD_LINE_LIST;
+    }
+    if (isdigit((unsigned char)*q)) {
+        const char *d = q;
+        int digits = 0;
+        while (isdigit((unsigned char)*d) && digits < 9) {
+            d++;
+            digits++;
+        }
+        if ((*d == '.' || *d == ')') && d[1] == ' ') {
+            return GT_MD_LINE_LIST;
+        }
+    }
+
+    return GT_MD_LINE_NORMAL;
+}
+
+/**
+ * @brief Compute character-by-character ncurses attributes for a single UTF-8 line.
+ *
+ * Populates @p byte_attrs (length @p len) with explicit COLOR_PAIR | A_* masks
+ * for block and inline Markdown constructs (`code`, **bold**, *italic*, [link](url)).
+ */
+static void compute_md_line_attrs(const char *line, size_t len,
+                                  gt_md_line_kind_t kind, attr_t *byte_attrs)
+{
+    attr_t base_attr = COLOR_PAIR(UI_COLOR_PAIR_WINDOW);
+
+    switch (kind) {
+        case GT_MD_LINE_HEADING: {
+            base_attr = COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD;
+            for (size_t i = 0; i < len; i++) byte_attrs[i] = base_attr;
+            /* Accent leading '#' markers in active gold/amber */
+            size_t i = 0;
+            while (i < len && (line[i] == ' ' || line[i] == '#')) {
+                if (line[i] == '#') {
+                    byte_attrs[i] = COLOR_PAIR(UI_COLOR_PAIR_BORDER_ACTIVE) | A_BOLD;
+                }
+                i++;
+            }
+            return;
+        }
+
+        case GT_MD_LINE_CODE_FENCE:
+            for (size_t i = 0; i < len; i++) {
+                byte_attrs[i] = COLOR_PAIR(UI_COLOR_PAIR_BORDER_ACTIVE) | A_BOLD;
+            }
+            return;
+
+        case GT_MD_LINE_CODE_BODY:
+            for (size_t i = 0; i < len; i++) {
+                byte_attrs[i] = COLOR_PAIR(UI_COLOR_PAIR_CMDBAR);
+            }
+            return;
+
+        case GT_MD_LINE_BLOCKQUOTE:
+            for (size_t i = 0; i < len; i++) {
+                byte_attrs[i] = COLOR_PAIR(UI_COLOR_PAIR_STATUS_OK);
+            }
+            for (size_t i = 0; i < len; i++) {
+                if (line[i] == '>') {
+                    byte_attrs[i] = COLOR_PAIR(UI_COLOR_PAIR_BORDER_ACTIVE) | A_BOLD;
+                } else if (line[i] != ' ' && line[i] != '\t') {
+                    break;
+                }
+            }
+            return;
+
+        case GT_MD_LINE_HRULE:
+            for (size_t i = 0; i < len; i++) {
+                byte_attrs[i] = COLOR_PAIR(UI_COLOR_PAIR_BORDER) | A_BOLD;
+            }
+            return;
+
+        case GT_MD_LINE_PGP_HEADER:
+            for (size_t i = 0; i < len; i++) {
+                byte_attrs[i] = COLOR_PAIR(UI_COLOR_PAIR_STATUS_OK) | A_BOLD;
+            }
+            return;
+
+        case GT_MD_LINE_LIST:
+        case GT_MD_LINE_NORMAL:
+        default:
+            break;
+    }
+
+    /* Default prose fill */
+    for (size_t i = 0; i < len; i++) {
+        byte_attrs[i] = base_attr;
+    }
+
+    size_t scan = 0;
+
+    /* For list items, highlight bullet/number and optional [x]/[ ] checkbox */
+    if (kind == GT_MD_LINE_LIST) {
+        while (scan < len && (line[scan] == ' ' || line[scan] == '\t')) scan++;
+        size_t marker_start = scan;
+        if (scan < len && (line[scan] == '-' || line[scan] == '*' || line[scan] == '+')) {
+            scan++;
+        } else {
+            while (scan < len && isdigit((unsigned char)line[scan])) scan++;
+            if (scan < len && (line[scan] == '.' || line[scan] == ')')) scan++;
+        }
+        for (size_t k = marker_start; k < scan; k++) {
+            byte_attrs[k] = COLOR_PAIR(UI_COLOR_PAIR_BORDER_ACTIVE) | A_BOLD;
+        }
+        if (scan < len && line[scan] == ' ') scan++;
+        /* Task list checkbox: [ ] or [x] / [X] */
+        if (scan + 3 <= len && line[scan] == '[' &&
+            (line[scan + 1] == ' ' || line[scan + 1] == 'x' || line[scan + 1] == 'X') &&
+            line[scan + 2] == ']') {
+            attr_t cb_attr = (line[scan + 1] == ' ')
+                             ? (COLOR_PAIR(UI_COLOR_PAIR_BORDER_ACTIVE) | A_BOLD)
+                             : (COLOR_PAIR(UI_COLOR_PAIR_STATUS_OK) | A_BOLD);
+            byte_attrs[scan]     = cb_attr;
+            byte_attrs[scan + 1] = cb_attr;
+            byte_attrs[scan + 2] = cb_attr;
+            scan += 3;
+        }
+    }
+
+    /* Inline Markdown span scanner: `code`, **bold**, __bold__, *italic*, [text](url) */
+    while (scan < len) {
+        /* 1. Inline `code` span */
+        if (line[scan] == '`') {
+            const char *end = strchr(line + scan + 1, '`');
+            if (end) {
+                size_t end_idx = (size_t)(end - line);
+                for (size_t k = scan; k <= end_idx; k++) {
+                    byte_attrs[k] = COLOR_PAIR(UI_COLOR_PAIR_CMDBAR) | A_BOLD;
+                }
+                scan = end_idx + 1;
+                continue;
+            }
+        }
+
+        /* 2. Strong emphasis **bold** or __bold__ */
+        if (scan + 3 < len &&
+            ((line[scan] == '*' && line[scan + 1] == '*') ||
+             (line[scan] == '_' && line[scan + 1] == '_'))) {
+            char delim[3] = { line[scan], line[scan + 1], '\0' };
+            const char *end = strstr(line + scan + 2, delim);
+            if (end && end > line + scan + 2) {
+                size_t end_idx = (size_t)(end - line) + 1;
+                for (size_t k = scan; k <= end_idx; k++) {
+                    byte_attrs[k] = COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD;
+                }
+                scan = end_idx + 1;
+                continue;
+            }
+        }
+
+        /* 3. Emphasis *italic* (non-space right after opening '*') */
+        if (line[scan] == '*' && scan + 2 < len && line[scan + 1] != ' ' && line[scan + 1] != '*') {
+            const char *end = strchr(line + scan + 1, '*');
+            if (end && end > line + scan + 1) {
+                size_t end_idx = (size_t)(end - line);
+                for (size_t k = scan; k <= end_idx; k++) {
+                    byte_attrs[k] = COLOR_PAIR(UI_COLOR_PAIR_LABEL) | A_UNDERLINE;
+                }
+                scan = end_idx + 1;
+                continue;
+            }
+        }
+
+        /* 4. Markdown Link [label](url) */
+        if (line[scan] == '[') {
+            const char *close_b = strchr(line + scan + 1, ']');
+            if (close_b && close_b[1] == '(') {
+                const char *close_p = strchr(close_b + 2, ')');
+                if (close_p) {
+                    size_t mid_idx = (size_t)(close_b - line);
+                    size_t end_idx = (size_t)(close_p - line);
+                    for (size_t k = scan; k <= mid_idx; k++) {
+                        byte_attrs[k] = COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_UNDERLINE;
+                    }
+                    for (size_t k = mid_idx + 1; k <= end_idx; k++) {
+                        byte_attrs[k] = COLOR_PAIR(UI_COLOR_PAIR_CMDBAR);
+                    }
+                    scan = end_idx + 1;
+                    continue;
+                }
+            }
+        }
+
+        scan++;
+    }
+}
+
+/* ==========================================================================
+ * Viewport Geometry, Rendering & Cursor Placement
+ * ========================================================================== */
+
+/**
+ * @brief Compute inner text area coordinates and dimensions from @p layout.
+ */
+static void get_editor_viewport(const ui_layout_t *layout,
+                                int *out_text_y, int *out_text_x,
+                                int *out_text_h, int *out_text_w,
+                                int *out_gutter_w)
+{
+    int top = layout->client_top;
+    int h   = layout->client_height;
+    int w   = layout->cols;
+
+    int gutter = layout->is_full_featured ? 6 : 0; /* "1234│ " */
+    int text_y = top + 1;
+    int text_h = h - 2; /* Top border + bottom action bar */
+    if (text_h < 1) text_h = 1;
+
+    int text_x = 1 + gutter;
+    int text_w = w - 2 - gutter;
+    if (text_w < 4) text_w = 4;
+
+    *out_text_y   = text_y;
+    *out_text_x   = text_x;
+    *out_text_h   = text_h;
+    *out_text_w   = text_w;
+    *out_gutter_w = gutter;
+}
+
+/**
+ * @brief Keep cursor inside visible vertical and horizontal scroll bounds.
+ */
+static void clamp_editor_scroll(const ui_layout_t *layout)
+{
+    if (!layout) return;
+    int text_y, text_x, text_h, text_w, gutter_w;
+    get_editor_viewport(layout, &text_y, &text_x, &text_h, &text_w, &gutter_w);
+    (void)text_y; (void)text_x; (void)gutter_w;
+
+    if (s_ed.cur_row < 0) s_ed.cur_row = 0;
+    if (s_ed.cur_row >= s_ed.line_count) s_ed.cur_row = s_ed.line_count - 1;
+
+    size_t line_len = strlen(s_ed.lines[s_ed.cur_row]);
+    if (s_ed.cur_col_byte > line_len) s_ed.cur_col_byte = line_len;
+
+    if (s_ed.cur_row < s_ed.scroll_row) {
+        s_ed.scroll_row = s_ed.cur_row;
+    }
+    if (s_ed.cur_row >= s_ed.scroll_row + text_h) {
+        s_ed.scroll_row = s_ed.cur_row - text_h + 1;
+    }
+    if (s_ed.scroll_row < 0) s_ed.scroll_row = 0;
+
+    int cur_disp_col = byte_to_display_col(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte);
+    if (cur_disp_col < s_ed.scroll_col) {
+        s_ed.scroll_col = cur_disp_col;
+    }
+    if (cur_disp_col >= s_ed.scroll_col + text_w) {
+        s_ed.scroll_col = cur_disp_col - text_w + 1;
+    }
+    if (s_ed.scroll_col < 0) s_ed.scroll_col = 0;
+}
+
+void gt_editor_render(const ui_layout_t *layout)
+{
+    if (!s_ed.is_open || !layout || layout->client_height <= 0) {
+        return;
+    }
+    ensure_init();
+    clamp_editor_scroll(layout);
+
+    int top = layout->client_top;
+    int h   = layout->client_height;
+    int w   = layout->cols;
+
+    /* 1. Draw UEI-tema active framed window */
+    const char *fname = "[Untitled.md]";
+    if (s_ed.filepath[0] != '\0') {
+        const char *slash = strrchr(s_ed.filepath, '/');
+        fname = slash ? (slash + 1) : s_ed.filepath;
+    }
+
+    char title_buf[192];
+    snprintf(title_buf, sizeof(title_buf), " Markdown Editor - %.64s%s ",
+             fname, s_ed.is_modified ? " [*]" : "");
+    ui_draw_framed_box(top, 0, h, w, title_buf, true);
+
+    /* Right-aligned cursor ruler badge on top border */
+    if (layout->is_full_featured) {
+        int disp_col = byte_to_display_col(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte) + 1;
+        char pos_badge[64];
+        snprintf(pos_badge, sizeof(pos_badge), " [MD] Ln %d/%d, Col %d ",
+                 s_ed.cur_row + 1, s_ed.line_count, disp_col);
+        int bx = w - (int)strlen(pos_badge) - 2;
+        if (bx > 36) {
+            attrset(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
+            mvaddstr(top, bx, pos_badge);
+        }
+    }
+
+    int text_y, text_x, text_h, text_w, gutter_w;
+    get_editor_viewport(layout, &text_y, &text_x, &text_h, &text_w, &gutter_w);
+
+    /* 2. Track code-fence state from top of document up to scroll_row */
+    bool in_fence = false;
+    for (int r = 0; r < s_ed.scroll_row && r < s_ed.line_count; r++) {
+        if (gt_editor_classify_md_line(s_ed.lines[r], in_fence) == GT_MD_LINE_CODE_FENCE) {
+            in_fence = !in_fence;
+        }
+    }
+
+    /* 3. Render visible lines with gutter + Markdown syntax highlighting */
+    for (int v = 0; v < text_h; v++) {
+        int doc_row = s_ed.scroll_row + v;
+        int screen_y = text_y + v;
+
+        if (doc_row >= s_ed.line_count) {
+            if (gutter_w > 0) {
+                attrset(COLOR_PAIR(UI_COLOR_PAIR_BORDER));
+                mvaddstr(screen_y, 1, "   ~ ");
+                addch(ACS_VLINE);
+            }
+            attrset(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
+            mvhline(screen_y, text_x, ' ', text_w);
+            continue;
+        }
+
+        /* Line number gutter */
+        if (gutter_w > 0) {
+            attr_t ln_attr = (doc_row == s_ed.cur_row)
+                             ? (COLOR_PAIR(UI_COLOR_PAIR_BORDER_ACTIVE) | A_BOLD)
+                             : COLOR_PAIR(UI_COLOR_PAIR_BORDER);
+            attrset(ln_attr);
+            mvprintw(screen_y, 1, "%4d ", doc_row + 1);
+            attrset(COLOR_PAIR(UI_COLOR_PAIR_BORDER));
+            addch(ACS_VLINE);
+        }
+
+        const char *line = s_ed.lines[doc_row];
+        size_t len = strlen(line);
+        gt_md_line_kind_t kind = gt_editor_classify_md_line(line, in_fence);
+        if (kind == GT_MD_LINE_CODE_FENCE) {
+            in_fence = !in_fence;
+        }
+
+        /* Clear line interior */
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
+        mvhline(screen_y, text_x, ' ', text_w);
+
+        if (len == 0) {
+            continue;
+        }
+
+        attr_t stack_attrs[512];
+        attr_t *attrs = (len <= 512) ? stack_attrs : (attr_t *)malloc(len * sizeof(attr_t));
+        if (!attrs) continue;
+
+        compute_md_line_attrs(line, len, kind, attrs);
+
+        /* Emit UTF-8 codepoints visible inside [scroll_col .. scroll_col + text_w) */
+        int cur_col = 0;
+        int drawn_cols = 0;
+        size_t idx = 0;
+        move(screen_y, text_x);
+
+        while (idx < len && drawn_cols < text_w) {
+            size_t adv = 0;
+            int cw = utf8_char_cols(line + idx, &adv);
+            if (adv == 0) break;
+
+            if (cur_col + cw <= s_ed.scroll_col) {
+                cur_col += cw;
+                idx += adv;
+                continue;
+            }
+            if (drawn_cols + cw > text_w) {
+                break;
+            }
+
+            attrset(attrs[idx]);
+            addnstr(line + idx, (int)adv);
+            cur_col += cw;
+            drawn_cols += cw;
+            idx += adv;
+        }
+
+        if (attrs != stack_attrs) {
+            free(attrs);
+        }
+    }
+
+    /* 4. Render clickable bottom toolbar inside the bottom frame line */
+    if (h >= 4) {
+        int bar_y = top + h - 1;
+        const char *toolbar =
+            " [^O]Open [^S]Save [^E]Encrypt [^D]Decrypt [^B]Sign [^Y]Verify [Esc]Close ";
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_STATUS_KEY) | A_BOLD);
+        char clipped[160];
+        gt_utf8_format_col(toolbar, w - 4, false, clipped, sizeof(clipped));
+        mvaddstr(bar_y, 2, clipped);
+    }
+
+    attrset(COLOR_PAIR(UI_COLOR_PAIR_DEFAULT));
+}
+
+void gt_editor_place_cursor(const ui_layout_t *layout)
+{
+    if (!s_ed.is_open || !layout || layout->client_height <= 0) {
+        return;
+    }
+    ensure_init();
+    clamp_editor_scroll(layout);
+
+    int text_y, text_x, text_h, text_w, gutter_w;
+    get_editor_viewport(layout, &text_y, &text_x, &text_h, &text_w, &gutter_w);
+    (void)gutter_w;
+
+    int cy = text_y + (s_ed.cur_row - s_ed.scroll_row);
+    int disp_col = byte_to_display_col(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte);
+    int cx = text_x + (disp_col - s_ed.scroll_col);
+
+    if (cy < text_y) cy = text_y;
+    if (cy >= text_y + text_h) cy = text_y + text_h - 1;
+    if (cx < text_x) cx = text_x;
+    if (cx >= text_x + text_w) cx = text_x + text_w - 1;
+
+    move(cy, cx);
+}
+
+/* ==========================================================================
+ * Keyboard & Mouse Input Handling
+ * ========================================================================== */
+
+bool gt_editor_handle_key(int ch)
+{
+    if (!s_ed.is_open) {
+        return false;
+    }
+    ensure_init();
+
+    /* Preserve horizontal display column across vertical Up/Down movement */
+    int cur_disp_col = byte_to_display_col(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte);
+
+    switch (ch) {
+        /* Standalone ESC closes the editor view (retaining buffer in memory) */
+        case 27:
+            gt_editor_close();
+            ui_status_set(UI_STATUS_INFO,
+                          "Editor hidden (buffer kept in memory). Press Enter or Ctrl+N to reopen.");
+            return true;
+
+        /* File & Edit Shortcuts */
+        case 14: /* Ctrl+N */
+            gt_editor_action_new();
+            return true;
+        case 15: /* Ctrl+O */
+            gt_editor_action_open();
+            return true;
+        case 19: /* Ctrl+S */
+            gt_editor_action_save();
+            return true;
+        case 24: /* Ctrl+X */
+        case 11: /* Ctrl+K */
+            gt_editor_action_cut();
+            return true;
+        case 3:  /* Ctrl+C */
+            gt_editor_action_copy();
+            return true;
+        case 22: /* Ctrl+V */
+        case 21: /* Ctrl+U */
+            gt_editor_action_paste();
+            return true;
+
+        /* Direct Crypto Shortcuts inside the Editor */
+        case 5:  /* Ctrl+E: Encrypt */
+            gt_crypto_action_encrypt();
+            return true;
+        case 4:  /* Ctrl+D: Decrypt */
+            gt_crypto_action_decrypt();
+            return true;
+        case 2:  /* Ctrl+B: Sign */
+            gt_crypto_action_sign();
+            return true;
+        case 25: /* Ctrl+Y: Verify */
+            gt_crypto_action_verify();
+            return true;
+
+        /* Cursor Navigation */
+        case KEY_LEFT:
+            if (s_ed.cur_col_byte > 0) {
+                s_ed.cur_col_byte = utf8_prev_offset(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte);
+            } else if (s_ed.cur_row > 0) {
+                s_ed.cur_row--;
+                s_ed.cur_col_byte = strlen(s_ed.lines[s_ed.cur_row]);
+            }
+            return true;
+
+        case KEY_RIGHT: {
+            size_t len = strlen(s_ed.lines[s_ed.cur_row]);
+            if (s_ed.cur_col_byte < len) {
+                s_ed.cur_col_byte = utf8_next_offset(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte);
+            } else if (s_ed.cur_row + 1 < s_ed.line_count) {
+                s_ed.cur_row++;
+                s_ed.cur_col_byte = 0;
+            }
+            return true;
+        }
+
+        case KEY_UP:
+            if (s_ed.cur_row > 0) {
+                s_ed.cur_row--;
+                s_ed.cur_col_byte = display_col_to_byte(s_ed.lines[s_ed.cur_row], cur_disp_col);
+            }
+            return true;
+
+        case KEY_DOWN:
+            if (s_ed.cur_row + 1 < s_ed.line_count) {
+                s_ed.cur_row++;
+                s_ed.cur_col_byte = display_col_to_byte(s_ed.lines[s_ed.cur_row], cur_disp_col);
+            }
+            return true;
+
+        case KEY_HOME:
+        case 1: /* Ctrl+A */
+            s_ed.cur_col_byte = 0;
+            return true;
+
+        case KEY_END:
+            s_ed.cur_col_byte = strlen(s_ed.lines[s_ed.cur_row]);
+            return true;
+
+        case KEY_PPAGE:
+            s_ed.cur_row -= 15;
+            if (s_ed.cur_row < 0) s_ed.cur_row = 0;
+            s_ed.cur_col_byte = display_col_to_byte(s_ed.lines[s_ed.cur_row], cur_disp_col);
+            return true;
+
+        case KEY_NPAGE:
+            s_ed.cur_row += 15;
+            if (s_ed.cur_row >= s_ed.line_count) s_ed.cur_row = s_ed.line_count - 1;
+            s_ed.cur_col_byte = display_col_to_byte(s_ed.lines[s_ed.cur_row], cur_disp_col);
+            return true;
+
+        /* Line Splitting & Deletion */
+        case '\n':
+        case '\r':
+        case KEY_ENTER:
+            split_current_line();
+            return true;
+
+        case '\t':
+            if (insert_bytes_in_line(s_ed.cur_row, s_ed.cur_col_byte, "    ", 4)) {
+                s_ed.cur_col_byte += 4;
+                s_ed.is_modified = true;
+            }
+            return true;
+
+        case KEY_BACKSPACE:
+        case 127:
+        case 8:
+            if (s_ed.cur_col_byte > 0) {
+                size_t prev = utf8_prev_offset(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte);
+                erase_bytes_in_line(s_ed.cur_row, prev, s_ed.cur_col_byte - prev);
+                s_ed.cur_col_byte = prev;
+                s_ed.is_modified = true;
+            } else if (s_ed.cur_row > 0) {
+                size_t prev_len = strlen(s_ed.lines[s_ed.cur_row - 1]);
+                s_ed.cur_row--;
+                s_ed.cur_col_byte = prev_len;
+                join_with_next_line(s_ed.cur_row);
+            }
+            return true;
+
+        case KEY_DC: {
+            size_t len = strlen(s_ed.lines[s_ed.cur_row]);
+            if (s_ed.cur_col_byte < len) {
+                size_t next = utf8_next_offset(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte);
+                erase_bytes_in_line(s_ed.cur_row, s_ed.cur_col_byte, next - s_ed.cur_col_byte);
+                s_ed.is_modified = true;
+            } else if (s_ed.cur_row + 1 < s_ed.line_count) {
+                join_with_next_line(s_ed.cur_row);
+            }
+            return true;
+        }
+
+        default:
+            break;
+    }
+
+    /* Printable ASCII character (0x20 .. 0x7E) */
+    if (ch >= 32 && ch <= 126) {
+        char c = (char)ch;
+        if (insert_bytes_in_line(s_ed.cur_row, s_ed.cur_col_byte, &c, 1)) {
+            s_ed.cur_col_byte++;
+            s_ed.is_modified = true;
+        }
+        return true;
+    }
+
+    /* Multi-byte UTF-8 lead byte (0xC2 .. 0xF4): drain continuation bytes atomically */
+    if (ch >= 0xC2 && ch <= 0xF4 && ch < KEY_MIN) {
+        int expected = 2;
+        if ((ch & 0xF0) == 0xE0) expected = 3;
+        else if ((ch & 0xF8) == 0xF0) expected = 4;
+
+        char utf8_buf[4];
+        int got = 0;
+        utf8_buf[got++] = (char)(unsigned char)ch;
+
+        nodelay(stdscr, TRUE);
+        while (got < expected) {
+            int next_b = getch();
+            if (next_b == ERR) break;
+            utf8_buf[got++] = (char)(unsigned char)next_b;
+        }
+        nodelay(stdscr, FALSE);
+
+        if (insert_bytes_in_line(s_ed.cur_row, s_ed.cur_col_byte, utf8_buf, (size_t)got)) {
+            s_ed.cur_col_byte += (size_t)got;
+            s_ed.is_modified = true;
+        }
+        return true;
+    }
+
+    return false;
+}
+
+bool gt_editor_handle_mouse(const ui_layout_t *layout,
+                            int mouse_x, int mouse_y, mmask_t bstate)
+{
+    if (!s_ed.is_open || !layout) return false;
+
+    const mmask_t click_mask = BUTTON1_CLICKED | BUTTON1_PRESSED | BUTTON1_DOUBLE_CLICKED;
+    if (!(bstate & click_mask)) return false;
+
+    ensure_init();
+    int text_y, text_x, text_h, text_w, gutter_w;
+    get_editor_viewport(layout, &text_y, &text_x, &text_h, &text_w, &gutter_w);
+    (void)gutter_w;
+
+    /* 1. Click inside the editable text viewport moves cursor */
+    if (mouse_y >= text_y && mouse_y < text_y + text_h &&
+        mouse_x >= 1 && mouse_x < layout->cols - 1) {
+        int target_row = s_ed.scroll_row + (mouse_y - text_y);
+        if (target_row < 0) target_row = 0;
+        if (target_row >= s_ed.line_count) target_row = s_ed.line_count - 1;
+        s_ed.cur_row = target_row;
+
+        int target_col = s_ed.scroll_col + ((mouse_x >= text_x) ? (mouse_x - text_x) : 0);
+        s_ed.cur_col_byte = display_col_to_byte(s_ed.lines[s_ed.cur_row], target_col);
+        return true;
+    }
+
+    /* 2. Click on the bottom toolbar triggers corresponding action */
+    int bar_y = layout->client_top + layout->client_height - 1;
+    if (mouse_y == bar_y) {
+        /* " [^O]Open [^S]Save [^E]Encrypt [^D]Decrypt [^B]Sign [^Y]Verify [Esc]Close " */
+        int rel = mouse_x - 2;
+        if (rel >= 1 && rel <= 9) {
+            gt_editor_action_open();
+        } else if (rel >= 10 && rel <= 18) {
+            gt_editor_action_save();
+        } else if (rel >= 19 && rel <= 30) {
+            gt_crypto_action_encrypt();
+        } else if (rel >= 31 && rel <= 42) {
+            gt_crypto_action_decrypt();
+        } else if (rel >= 43 && rel <= 51) {
+            gt_crypto_action_sign();
+        } else if (rel >= 52 && rel <= 62) {
+            gt_crypto_action_verify();
+        } else if (rel >= 63 && rel <= 73) {
+            gt_editor_close();
+            ui_status_set(UI_STATUS_INFO, "Editor hidden (buffer kept in memory).");
+        }
+        return true;
+    }
+
+    return false;
+}

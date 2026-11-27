@@ -4,7 +4,7 @@
 .\" ============================================================================
 .TH GT 1 "November 2026" "gt 0.1.0 (unrel)" "User Commands"
 .SH NAME
-gt \- Borland-inspired Text User Interface (TUI) and CLI learning tool for GnuPG
+gt \- UEI/Borland-inspired Text User Interface, Markdown editor, and CLI learning tool for GnuPG
 .SH SYNOPSIS
 .B gt
 .RI [ OPTION ]
@@ -20,6 +20,9 @@ with the signature
 amber active frames, warm orange on ocean-blue selection bars, and live theme
 switching via
 .BR "Settings -> Color Preferences" ).
+It includes a full-screen, Markdown-aware text editor for drafting, encrypting,
+decrypting, signing, and verifying OpenPGP messages alongside a multi-select
+Key Manager.
 .PP
 Beyond making daily GPG key management and cryptographic tasks faster and less
 error-prone, a core objective of
@@ -51,16 +54,18 @@ on the left, followed by top-level pull-down menus with highlighted unique
 first-letter hotkeys.
 .TP
 .B Main Workspace (Rows 1 .. LINES\-3)
-Houses the Borland desktop canvas, the interactive Key Manager table and
-subkey inspector, modal File Dialogs, and built-in Help viewers.
+Houses the desktop welcome card, the full-screen Markdown-aware text editor,
+the interactive Key Manager table and subkey inspector, Crypto modals, File
+Dialogs, and built-in Help viewers.
 .TP
 .B Educational GPG Command Bar (Row LINES\-2)
 Positioned immediately above the bottom status line, prefixed with
 .BR "GPG $" .
 Shows the latest executed
 .B gpg
-command line (or shell pipeline) in real time so you can learn and reproduce
-operations directly in your shell.
+command line (or shell pipeline, with passphrases redacted as
+.BR *** )
+in real time so you can learn and reproduce operations directly in your shell.
 .TP
 .B Bottom Status Line (Row LINES\-1)
 Displays the outcome of the most recent operation (Info, Success, Notice, or
@@ -73,8 +78,8 @@ automatically enters degraded
 .I Compact Mode
 (indicated by
 .B [<80x24 Compact]
-on the status line), hiding secondary hints and collapsing auxiliary bars if
-vertical height drops below 12 rows.
+on the status line), hiding secondary hints and line-number gutters, and
+collapsing auxiliary bars if vertical height drops below 12 rows.
 .SH MENUS AND KEYBINDINGS
 To ensure seamless operation inside terminal multiplexers such as
 .BR byobu (1),
@@ -91,7 +96,8 @@ In terminals supporting xterm mouse reporting, you can click any top-bar menu
 title on Row 0 to open (or close) its pull-down menu, click any enabled menu
 choice inside the dropdown to execute it immediately, click status-bar hints
 .RB ( F9:Menu ", " F10/F12:Quit ", " F1:Help ),
-or click rows and action buttons inside the Key Manager.
+position the cursor or click toolbar buttons inside the Markdown editor, or
+click rows and action buttons inside the Key Manager and File Dialog.
 .SS Global Keys
 .TP
 .BR F9 " or " Ctrl+T
@@ -112,21 +118,31 @@ and ignored by
 .B gt
 so it never conflicts with desktop window manager fullscreen toggles.
 .SS Top-Level Menus (Alt + First Letter)
-No two top-level menus share the same starting letter:
+No two top-level menus share the same starting letter (ordered left to right):
+.TP
+.BR Alt+C " \- " Crypto
+Encrypt Message
+.RB ( Ctrl+E ),
+Decrypt Message
+.RB ( Ctrl+D ),
+Sign Message
+.RB ( Ctrl+B ),
+and Verify Sign
+.RB ( Ctrl+Y ).
 .TP
 .BR Alt+F " \- " File
-New Message, Open File, Save Message, Command Log (full GPG command preview),
-and Exit.
-.TP
-.BR Alt+E " \- " Edit
-Cut, Copy, Paste, and Clear Buffer.
+New Message
+.RB ( Ctrl+N ),
+Open File
+.RB ( Ctrl+O ),
+Save Message
+.RB ( Ctrl+S ),
+Command Log (full GPG command preview), and Exit
+.RB ( F10 / F12 ).
 .TP
 .BR Alt+K " \- " Keys
 List Public Keys, List Secret Keys, Search Keys, Import Key, Export Selected,
 Update Key Info, Delete Selected, and Generate Keypair.
-.TP
-.BR Alt+C " \- " Crypto
-Encrypt Message, Decrypt Message, Sign Message, and Verify Signature.
 .TP
 .BR Alt+S " \- " Settings
 GPG Executable Path, Keyserver Config, Display Options, and Color Preferences
@@ -134,7 +150,97 @@ GPG Executable Path, Keyserver Config, Display Options, and Color Preferences
 Solarized Dark, Dracula, Militärradio, and Ambra CRT).
 .TP
 .BR Alt+H " \- " Help
-Keyboard Shortcuts, Key Management Help, GPG CLI Guide, and About gt.
+Keyboard Shortcuts, Key Management, Editor & Crypto, GPG CLI Guide, and About gt.
+.SH MARKDOWN EDITOR AND MESSAGE CRYPTOGRAPHY
+Pressing
+.BR Enter
+on the welcome screen,
+.B Ctrl+N
+.RB ( "File -> New Message" ),
+or
+.B Ctrl+O
+.RB ( "File -> Open File..." )
+opens the full-screen UTF-8 Markdown-aware editor.
+.SS Markdown & OpenPGP Syntax Highlighting
+The editor highlights Markdown and OpenPGP constructs live as you type or
+decrypt documents:
+.IP \(bu 2
+ATX headings
+.RB ( # " through " ###### )
+in chalk-white bold with amber markers.
+.IP \(bu 2
+Fenced code blocks
+.RB ( ``` " and " ~~~ )
+and inline
+.B `code`
+spans.
+.IP \(bu 2
+Inline
+.B **bold**
+and
+.I *italic*
+emphasis, plus
+.B [label](url)
+hyperlinks.
+.IP \(bu 2
+Blockquotes
+.RB ( > ),
+bulleted and numbered lists
+.RB ( \- ", " * ", " + ", " 1. ),
+task checkboxes
+.RB ( [x] " / " "[ ]" ),
+and thematic rules
+.RB ( \-\-\- ).
+.IP \(bu 2
+OpenPGP ASCII-armor banners
+.RB ( "\-\-\-\-\-BEGIN PGP MESSAGE\-\-\-\-\-" ,
+.BR "\-\-\-\-\-BEGIN PGP SIGNED MESSAGE\-\-\-\-\-" ).
+.SS Crypto Operations (Alt+C)
+.TP
+.BR "Encrypt Message" " (" Ctrl+E ")"
+Encrypts the active editor buffer (or prompts via the File Dialog to load a
+file when the buffer is empty). Inside the Encrypt modal, press
+.BR Space " or " Insert
+(or click) to mark one or multiple
+.B [x]
+public-key recipients
+.RB ( \-\-encrypt " " \-r ),
+or press
+.B F2
+to toggle Symmetric passphrase encryption
+.RB ( \-\-symmetric ).
+Optionally choose a local secret key to sign the message simultaneously
+.RB ( \-\-sign ).
+The resulting ASCII-armored OpenPGP message replaces the editor buffer ready to
+save
+.RB ( Ctrl+S )
+or copy
+.RB ( Ctrl+C ).
+.TP
+.BR "Decrypt Message" " (" Ctrl+D ")"
+If the editor buffer contains an OpenPGP message block, decrypts it directly;
+otherwise opens the File Dialog to read an ASCII-armored
+.RB ( .asc )
+or binary
+.RB ( .gpg )
+file from disk. Prompts for an optional passphrase, loads the decrypted
+Markdown or plain text into the editor, and displays any embedded signature
+verification status on the status line.
+.TP
+.BR "Sign Message" " (" Ctrl+B ")"
+Signs the active editor buffer (or a chosen file) with a selected local secret
+key in either human-readable Clearsign format
+.RB ( \-\-clearsign )
+or Detached Armored Signature format
+.RB ( "\-\-armor \-\-detach\-sign" ),
+placing the signed output into the editor.
+.TP
+.BR "Verify Sign" " (" Ctrl+Y ")"
+Verifies an inline or clearsigned OpenPGP message in the editor buffer, a
+signed file selected via the File Dialog, or a detached signature file
+.RB ( .sig / .asc )
+paired with its target data file, displaying a cryptographic verification
+summary modal.
 .SH KEY MANAGEMENT
 Opening
 .B Keys -> List Public Keys
@@ -211,25 +317,32 @@ subkey with customizable algorithm and expiration.
 .TP
 .B E \- Export Selected Keys
 Exports all marked keys (or the cursor key if none are marked) in ASCII-armored
-format into a single
-.I .asc
-keyring file chosen via the File Dialog.
+format via the File Dialog (listing all files so any target name or extension
+can be chosen).
 .TP
 .BR D " or " Delete " \- Delete Selected Keys"
-Prompts for confirmation to delete all marked keys (or the cursor key): choose
-.B [y]
-to delete from the active keyring view (public or secret) or
-.B [a]
-to delete both secret and public key material together.
+Opens a confirmation dialog allowing you to choose between deleting from the
+active keyring view only or deleting both secret and public key material
+together, confirmed via
+.B [ OK ]
+or aborted via
+.BR "[ Cancel ]" .
 .TP
 .B C \- Create Keypair
-Prompts for Real Name, Email, Comment, and Expiration, then generates a new
-RSA-3072 primary and encryption subkey pair in non-blocking batch mode.
+Opens an aligned form dialog for Real Name, Email, Comment, Algorithm
+.RB ( "RSA 3072/4096/2048" " or " "Ed25519/Cv25519" ),
+Passphrase, and an interactive Expiration Picker offering presets
+.RB ( "30d, 90d, 6m, 1y, 2y, 5y, Never" )
+with live calendar preview alongside an interactive
+.B YYYY\-MM\-DD
+date field (adjustable via arrow keys,
+.BR "[ ]" " for months,"
+.BR "< >" " for years, or direct typing)."
 .TP
 .B I \- Import Key
-Opens the modal File Dialog to import an existing ASCII-armored
-.RB ( *.asc )
-or binary GPG key file into your keyring.
+Opens the modal File Dialog showing all files
+.RB ( * )
+to import any ASCII-armored or binary GPG key file regardless of file extension.
 .TP
 .B T \- Set Owner Trust
 Prompts to assign owner trust on all selected keys:
@@ -250,19 +363,35 @@ command line most recently executed.
 .TP
 .B Esc
 Close the Key Manager view and return to the main desktop.
-.SH FILE DIALOG
+.SH DIALOGS AND FILE CHOOSER
+All form dialogs in
+.B gt
+right-justify field names so their colons
+.RB ( : )
+align vertically, left-justify visual input fields on a distinct recessed
+background, support
+.B Tab
+to advance forward and
+.B Shift+Tab
+to move backward, and provide
+.B [ OK ]
+and
+.B [ Cancel ]
+buttons at the bottom.
+.PP
 Whenever
 .B gt
-needs to open or save a file (importing keys, exporting keys, saving revocation
-certificates), it opens a modal Borland-style File Dialog:
+needs to open or save a file (opening/saving Markdown and PGP messages,
+importing/exporting keys, saving revocation certificates), it opens the modal
+UEI-styled File Dialog showing all files
+.RB ( * ):
 .IP \(bu 2
 .BR Tab " / " Shift+Tab :
-Cycle focus across the Directory/File List, the editable File Name input box,
-the
-.BR [Open] / [Save]
-button, and the
-.B [Cancel]
-button.
+Cycle focus forward and backward across the Directory/File List, the File Name
+field,
+.BR "[ OK ]" ,
+and
+.BR "[ Cancel ]" .
 .IP \(bu 2
 .BR Up " / " Down " / " PgUp " / " PgDn :
 Navigate directory and file entries (directories are listed first, starting
@@ -286,6 +415,34 @@ and shown on the
 .B GPG $
 command bar:
 .TP
+.B Encrypt a message (multi-recipient public-key or symmetric)
+.nf
+gpg \-\-batch \-\-yes \-\-status\-fd 3 \-\-armor \-\-trust\-model always \e
+    \-\-encrypt \-r <FPR1> [\-r <FPR2> ...] < message.md
+gpg \-\-batch \-\-yes \-\-status\-fd 3 \-\-pinentry\-mode loopback \-\-passphrase "***" \e
+    \-\-armor \-\-symmetric < message.md
+.fi
+.TP
+.B Decrypt an OpenPGP message or file
+.nf
+gpg \-\-batch \-\-yes \-\-pinentry\-mode loopback \-\-passphrase "***" \e
+    \-\-status\-fd 3 \-\-decrypt [message.asc]
+.fi
+.TP
+.B Sign a message (clearsign or detached ASCII signature)
+.nf
+gpg \-\-batch \-\-yes \-\-pinentry\-mode loopback \-\-passphrase "***" \e
+    \-\-status\-fd 3 \-\-local\-user <SIGNER_FPR> \-\-clearsign < message.md
+gpg \-\-batch \-\-yes \-\-pinentry\-mode loopback \-\-passphrase "***" \e
+    \-\-status\-fd 3 \-\-local\-user <SIGNER_FPR> \-\-armor \-\-detach\-sign < file
+.fi
+.TP
+.B Verify a signed message or detached signature
+.nf
+gpg \-\-batch \-\-status\-fd 3 \-\-verify [signed.asc]
+gpg \-\-batch \-\-status\-fd 3 \-\-verify document.sig document.pdf
+.fi
+.TP
 .B List public or secret keys (machine-readable colon format)
 .nf
 gpg \-\-batch \-\-with\-colons \-\-fixed\-list\-mode \-\-fingerprint \-\-list\-keys
@@ -297,24 +454,15 @@ gpg \-\-batch \-\-with\-colons \-\-fixed\-list\-mode \-\-fingerprint \-\-list\-s
 gpg \-\-batch \-\-status\-fd 3 \-\-gen\-key < batch\-params
 .fi
 .TP
-.B Import a key file
+.B Import & export keys
 .nf
 gpg \-\-batch \-\-status\-fd 3 \-\-import keyfile.asc
-.fi
-.TP
-.B Set owner trust (1..5)
-.nf
-echo "<FINGERPRINT>:5:" | gpg \-\-batch \-\-status\-fd 3 \-\-import\-ownertrust
-.fi
-.TP
-.B Export one or multiple selected keys (ASCII-armored)
-.nf
 gpg \-\-batch \-\-status\-fd 3 \-\-armor \-\-output keys.asc \-\-export <FPR1> [<FPR2> ...]
 gpg \-\-batch \-\-status\-fd 3 \-\-pinentry\-mode loopback \-\-passphrase "" \e
     \-\-armor \-\-output sec.asc \-\-export\-secret\-keys <FPR1> [<FPR2> ...]
 .fi
 .TP
-.B Update key information (User IDs, expiration, subkeys)
+.B Update key information (User IDs, expiration, subkeys, ownertrust)
 .nf
 gpg \-\-batch \-\-pinentry\-mode loopback \-\-passphrase "" \-\-status\-fd 3 \e
     \-\-quick\-add\-uid <FPR> "Name (Comment) <email>"
@@ -326,22 +474,15 @@ gpg \-\-batch \-\-pinentry\-mode loopback \-\-passphrase "" \-\-status\-fd 3 \e
     \-\-quick\-set\-expire <FPR> 2y ['*']
 gpg \-\-batch \-\-pinentry\-mode loopback \-\-passphrase "" \-\-status\-fd 3 \e
     \-\-quick\-add\-key <FPR> rsa3072 encr 1y
+echo "<FINGERPRINT>:5:" | gpg \-\-batch \-\-status\-fd 3 \-\-import\-ownertrust
 .fi
 .TP
-.B Sign a key
+.B Sign, delete, or revoke keys
 .nf
 gpg \-\-batch \-\-yes \-\-status\-fd 3 \-\-default\-key <SIGNER> \-\-quick\-sign\-key <TARGET>
-.fi
-.TP
-.B Delete one or multiple selected keys
-.nf
 gpg \-\-batch \-\-yes \-\-pinentry\-mode loopback \-\-passphrase "" \e
     \-\-status\-fd 3 \-\-delete\-secret\-keys <FPR1> [<FPR2> ...]
 gpg \-\-batch \-\-yes \-\-status\-fd 3 \-\-delete\-keys <FPR1> [<FPR2> ...]
-.fi
-.TP
-.B Generate a revocation certificate
-.nf
 gpg \-\-yes \-\-status\-fd 3 \-\-command\-fd 0 \-\-output revoke.asc \-\-gen\-revoke <FPR>
 .fi
 .SH ENVIRONMENT

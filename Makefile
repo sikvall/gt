@@ -48,6 +48,8 @@ SRCS            := $(SRC_DIR)/main.c \
                    $(SRC_DIR)/ui/menu.c \
                    $(SRC_DIR)/ui/file_dialog.c \
                    $(SRC_DIR)/ui/key_view.c \
+                   $(SRC_DIR)/ui/editor.c \
+                   $(SRC_DIR)/ui/crypto_view.c \
                    $(SRC_DIR)/ui/help_view.c
 
 OBJS            := $(SRCS:.c=.o)
@@ -63,6 +65,10 @@ TEST_SRCS       := $(TESTS_DIR)/test_main.c \
                    $(SRC_DIR)/ui/layout.c \
                    $(SRC_DIR)/ui/status.c \
                    $(SRC_DIR)/ui/menu.c \
+                   $(SRC_DIR)/ui/file_dialog.c \
+                   $(SRC_DIR)/ui/key_view.c \
+                   $(SRC_DIR)/ui/editor.c \
+                   $(SRC_DIR)/ui/crypto_view.c \
                    $(SRC_DIR)/ui/help_view.c
 
 TEST_OBJS       := $(TEST_SRCS:.c=.o)

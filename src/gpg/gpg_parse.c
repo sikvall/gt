@@ -126,6 +126,7 @@ bool gt_gpg_parse_colons(const char *colon_output, gt_keyring_t *keyring)
     const char *cursor = colon_output;
     gt_key_t *current_key = NULL;
     gt_subkey_t *last_subkey = NULL;
+    bool current_has_upper_caps = false;
 
     while (*cursor != '\0') {
         /* Find line boundary */
@@ -184,6 +185,32 @@ bool gt_gpg_parse_colons(const char *colon_output, gt_keyring_t *keyring)
                 parse_capabilities(fields[11], &current_key->can_encrypt,
                                    &current_key->can_sign, &current_key->can_certify,
                                    &current_key->can_authenticate);
+
+                /*
+                 * In GnuPG --with-colons, UPPERCASE capability letters ('E', 'S',
+                 * 'C', 'A') on the primary pub/sec record indicate whole-key
+                 * USABLE capabilities (accounting for subkeys, expiration,
+                 * revocation, and disabled flag 'D').
+                 */
+                bool is_dead = (current_key->validity == GT_TRUST_EXPIRED ||
+                                current_key->validity == GT_TRUST_REVOKED ||
+                                strchr(fields[11], 'D') != NULL);
+                bool has_upper_summary = (strchr(fields[11], 'E') != NULL ||
+                                          strchr(fields[11], 'S') != NULL ||
+                                          strchr(fields[11], 'C') != NULL ||
+                                          strchr(fields[11], 'A') != NULL);
+                current_has_upper_caps = has_upper_summary;
+                if (!is_dead) {
+                    if (has_upper_summary) {
+                        current_key->usable_encrypt = (strchr(fields[11], 'E') != NULL);
+                        current_key->usable_sign    = (strchr(fields[11], 'S') != NULL);
+                    } else {
+                        current_key->usable_encrypt = current_key->can_encrypt;
+                        current_key->usable_sign    = current_key->can_sign;
+                    }
+                }
+            } else {
+                current_has_upper_caps = false;
             }
 
             gt_keyring_add(keyring, current_key);
@@ -242,6 +269,14 @@ bool gt_gpg_parse_colons(const char *colon_output, gt_keyring_t *keyring)
                     parse_capabilities(fields[11], &sub->can_encrypt,
                                        &sub->can_sign, &sub->can_certify,
                                        &sub->can_authenticate);
+                    /* Propagate usable subkey capability only if primary lacked uppercase summary */
+                    if (!current_has_upper_caps &&
+                        sub->trust != GT_TRUST_EXPIRED && sub->trust != GT_TRUST_REVOKED &&
+                        current_key->validity != GT_TRUST_EXPIRED &&
+                        current_key->validity != GT_TRUST_REVOKED) {
+                        if (sub->can_encrypt) current_key->usable_encrypt = true;
+                        if (sub->can_sign)    current_key->usable_sign    = true;
+                    }
                 }
 
                 /* Append to key's subkey list */

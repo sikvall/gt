@@ -106,6 +106,8 @@ typedef struct gt_key {
     bool can_sign;                       /**< Has signing capability [S] */
     bool can_certify;                    /**< Has certification capability [C] */
     bool can_authenticate;               /**< Has authentication capability [A] */
+    bool usable_encrypt;                 /**< True if non-expired/non-revoked key/subkey can encrypt */
+    bool usable_sign;                    /**< True if non-expired/non-revoked key/subkey can sign */
     bool is_selected;                    /**< True if marked/selected by user (Ins/Space) */
 
     gt_uid_t *uids;                      /**< Linked list of user IDs */

@@ -77,15 +77,25 @@ void ui_menu_init(void)
     /*
      * Build standard menu hierarchy.
      * Rule: No two menus may share the same first letter!
-     * 1. File     ('F')
-     * 2. Edit     ('E')
+     * 1. Crypto   ('C')  — Placed to the left of File
+     * 2. File     ('F')
      * 3. Keys     ('K')
-     * 4. Crypto   ('C')
-     * 5. Settings ('S')
-     * 6. Help     ('H')
+     * 4. Settings ('S')
+     * 5. Help     ('H')
      */
 
-    /* --- 1. File Menu ('F') --- */
+    /* --- 1. Crypto Menu ('C') --- */
+    ui_menu_t *crypto_menu = &s_menu_bar.menus[s_menu_bar.menu_count++];
+    crypto_menu->title = "Crypto";
+    crypto_menu->first_letter = 'C';
+    crypto_menu->width = 28;
+    menu_add_item(crypto_menu, "Encrypt Message", 'E', "Ctrl+E", MENU_ACTION_CRYPTO_ENCRYPT);
+    menu_add_item(crypto_menu, "Decrypt Message", 'D', "Ctrl+D", MENU_ACTION_CRYPTO_DECRYPT);
+    menu_add_separator(crypto_menu);
+    menu_add_item(crypto_menu, "Sign Message",    'S', "Ctrl+B", MENU_ACTION_CRYPTO_SIGN);
+    menu_add_item(crypto_menu, "Verify Sign",     'V', "Ctrl+Y", MENU_ACTION_CRYPTO_VERIFY);
+
+    /* --- 2. File Menu ('F') --- */
     ui_menu_t *file_menu = &s_menu_bar.menus[s_menu_bar.menu_count++];
     file_menu->title = "File";
     file_menu->first_letter = 'F';
@@ -97,17 +107,6 @@ void ui_menu_init(void)
     menu_add_item(file_menu, "Command Log",   'L', NULL,      MENU_ACTION_FILE_COMMAND_LOG);
     menu_add_separator(file_menu);
     menu_add_item(file_menu, "Exit",          'x', "F10/F12", MENU_ACTION_FILE_EXIT);
-
-    /* --- 2. Edit Menu ('E') --- */
-    ui_menu_t *edit_menu = &s_menu_bar.menus[s_menu_bar.menu_count++];
-    edit_menu->title = "Edit";
-    edit_menu->first_letter = 'E';
-    edit_menu->width = 20;
-    menu_add_item(edit_menu, "Cut",           't', "Ctrl+X", MENU_ACTION_EDIT_CUT);
-    menu_add_item(edit_menu, "Copy",          'C', "Ctrl+C", MENU_ACTION_EDIT_COPY);
-    menu_add_item(edit_menu, "Paste",         'P', "Ctrl+V", MENU_ACTION_EDIT_PASTE);
-    menu_add_separator(edit_menu);
-    menu_add_item(edit_menu, "Clear Buffer",  'l', NULL,     MENU_ACTION_EDIT_CLEAR);
 
     /* --- 3. Keys Menu ('K') --- */
     ui_menu_t *keys_menu = &s_menu_bar.menus[s_menu_bar.menu_count++];
@@ -125,18 +124,7 @@ void ui_menu_init(void)
     menu_add_separator(keys_menu);
     menu_add_item(keys_menu, "Generate Keypair",   'G', NULL, MENU_ACTION_KEYS_GENERATE);
 
-    /* --- 4. Crypto Menu ('C') --- */
-    ui_menu_t *crypto_menu = &s_menu_bar.menus[s_menu_bar.menu_count++];
-    crypto_menu->title = "Crypto";
-    crypto_menu->first_letter = 'C';
-    crypto_menu->width = 24;
-    menu_add_item(crypto_menu, "Encrypt Message", 'E', NULL, MENU_ACTION_CRYPTO_ENCRYPT);
-    menu_add_item(crypto_menu, "Decrypt Message", 'D', NULL, MENU_ACTION_CRYPTO_DECRYPT);
-    menu_add_separator(crypto_menu);
-    menu_add_item(crypto_menu, "Sign Message",    'S', NULL, MENU_ACTION_CRYPTO_SIGN);
-    menu_add_item(crypto_menu, "Verify Sign",     'V', NULL, MENU_ACTION_CRYPTO_VERIFY);
-
-    /* --- 5. Settings Menu ('S') --- */
+    /* --- 4. Settings Menu ('S') --- */
     ui_menu_t *settings_menu = &s_menu_bar.menus[s_menu_bar.menu_count++];
     settings_menu->title = "Settings";
     settings_menu->first_letter = 'S';
@@ -146,13 +134,14 @@ void ui_menu_init(void)
     menu_add_item(settings_menu, "Display Options",     'D', NULL, MENU_ACTION_SETTINGS_DISPLAY);
     menu_add_item(settings_menu, "Color Preferences",   'C', NULL, MENU_ACTION_SETTINGS_COLORS);
 
-    /* --- 6. Help Menu ('H') --- */
+    /* --- 5. Help Menu ('H') --- */
     ui_menu_t *help_menu = &s_menu_bar.menus[s_menu_bar.menu_count++];
     help_menu->title = "Help";
     help_menu->first_letter = 'H';
     help_menu->width = 30;
     menu_add_item(help_menu, "Keyboard Shortcuts", 'K', "F1/Ctrl+G", MENU_ACTION_HELP_SHORTCUTS);
     menu_add_item(help_menu, "Key Management",     'M', NULL,        MENU_ACTION_HELP_KEY_MGMT);
+    menu_add_item(help_menu, "Editor & Crypto",    'E', NULL,        MENU_ACTION_HELP_EDITOR_CRYPTO);
     menu_add_item(help_menu, "GPG CLI Guide",      'G', NULL,        MENU_ACTION_HELP_CLI_GUIDE);
     menu_add_separator(help_menu);
     menu_add_item(help_menu, "About gt",           'A', NULL,        MENU_ACTION_HELP_ABOUT);

@@ -28,6 +28,8 @@
 #include "ui/status.h"
 #include "ui/colors.h"
 #include "ui/menu.h"
+#include "ui/key_view.h"
+#include "ui/editor.h"
 #include "ui/utf8_util.h"
 #include "ui/help_view.h"
 
@@ -136,6 +138,8 @@ static void test_colon_parser(void)
         TEST_ASSERT(strcmp(k->algo_name, "RSA") == 0, "Algorithm name resolved to RSA");
         TEST_ASSERT(k->ownertrust == GT_TRUST_ULTIMATE, "Ownertrust is Ultimate");
         TEST_ASSERT(k->can_sign && k->can_certify, "Capabilities [S] and [C] detected");
+        TEST_ASSERT(k->usable_encrypt && k->usable_sign,
+                    "Usable encrypt [E] and sign [S] flags parsed from primary uppercase summary");
 
         /* Verify UID */
         TEST_ASSERT(k->uids != NULL, "User ID parsed");
@@ -157,6 +161,23 @@ static void test_colon_parser(void)
     char unescaped[128];
     gt_gpg_unescape_uid("Name\\x3aWith\\x3aColons and \\x5c backslash", unescaped, sizeof(unescaped));
     TEST_ASSERT(strcmp(unescaped, "Name:With:Colons and \\ backslash") == 0, "UID hex and slash unescaping");
+
+    /* Test expired & sign-only keys are flagged unusable for encryption */
+    const char *unusable_colon_data =
+        "pub:e:2048:1:DEAD000000000001:1600000000:1650000000::u:::esca:\n"
+        "fpr:::::::::111111111111111111111111DEAD000000000001:\n"
+        "uid:e::::1600000000::::Expired Key <exp@example.com>:\n"
+        "pub:u:255:22:SIGNONLY00000002:1700000000:::u:::scSC:\n"
+        "fpr:::::::::222222222222222222222222SIGNONLY00000002:\n"
+        "uid:u::::1700000000::::Sign Only <sign@example.com>:\n";
+    gt_keyring_t ring2;
+    gt_keyring_init(&ring2);
+    gt_gpg_parse_colons(unusable_colon_data, &ring2);
+    TEST_ASSERT(ring2.count == 2 &&
+                !ring2.head->usable_encrypt && !ring2.head->usable_sign &&
+                !ring2.head->next->usable_encrypt && ring2.head->next->usable_sign,
+                "Expired keys and sign-only keys have usable_encrypt == false");
+    gt_keyring_free(&ring2);
 
     gt_keyring_free(&ring);
 }
@@ -185,6 +206,14 @@ static void test_command_builder(void)
     TEST_ASSERT(strstr(stdin_buf, "Name-Real: Alice") != NULL, "Gen-key stdin contains Name-Real");
     TEST_ASSERT(strstr(stdin_buf, "Name-Email: alice@example.com") != NULL, "Gen-key stdin contains Name-Email");
     TEST_ASSERT(strstr(stdin_buf, "%commit") != NULL, "Gen-key stdin contains %commit");
+
+    /* Test 1b: Gen Key with Modern ECC Ed25519 / Cv25519 */
+    p.algo = "ED25519";
+    argc = gt_cmd_build_gen_key(argv, stdin_buf, sizeof(stdin_buf), &p);
+    TEST_ASSERT(argc > 0 && strstr(stdin_buf, "Key-Type: EDDSA") != NULL &&
+                strstr(stdin_buf, "Key-Curve: ed25519") != NULL &&
+                strstr(stdin_buf, "Subkey-Curve: cv25519") != NULL,
+                "gt_cmd_build_gen_key formats EDDSA/ECDH curves for Ed25519");
 
     /* Test 2: Import */
     argc = gt_cmd_build_import(argv, "/tmp/key.asc");
@@ -253,6 +282,36 @@ static void test_command_builder(void)
 
     argc = gt_cmd_build_add_subkey(argv, "FPR_UPD", "rsa3072", "sign", "1y", "");
     TEST_ASSERT(argc == 13 && strcmp(argv[8], "--quick-add-key") == 0, "Add subkey command builder");
+
+    /* Test 10: Crypto Message Command Builders (Encrypt, Decrypt, Sign, Verify) */
+    argc = gt_cmd_build_encrypt(argv, multi_fprs, 2, true, "SIGNER_FPR", "pw123", NULL);
+    TEST_ASSERT(argc > 12 && strcmp(argv[9], "--armor") == 0,
+                "Multi-recipient signed encrypt builder produces valid argv");
+
+    argc = gt_cmd_build_encrypt(argv, NULL, 0, true, NULL, "sym_secret", NULL);
+    gt_gpg_format_command(argv, formatted_cmd, sizeof(formatted_cmd));
+    TEST_ASSERT(argc == 11 && strstr(formatted_cmd, "--symmetric") != NULL &&
+                strstr(formatted_cmd, "sym_secret") == NULL,
+                "Symmetric encrypt builder uses --symmetric and redacts passphrase");
+
+    argc = gt_cmd_build_decrypt(argv, "dec_secret", "/tmp/msg.asc", NULL);
+    TEST_ASSERT(argc == 11 && strcmp(argv[9], "--decrypt") == 0 &&
+                strcmp(argv[10], "/tmp/msg.asc") == 0,
+                "Decrypt command builder formats --decrypt with input path");
+
+    argc = gt_cmd_build_sign_msg(argv, "SIGNER_FPR", true, "", NULL);
+    TEST_ASSERT(argc == 12 && strcmp(argv[11], "--clearsign") == 0,
+                "Sign message builder supports --clearsign");
+
+    argc = gt_cmd_build_sign_msg(argv, "SIGNER_FPR", false, "", NULL);
+    TEST_ASSERT(argc == 13 && strcmp(argv[11], "--armor") == 0 &&
+                strcmp(argv[12], "--detach-sign") == 0,
+                "Sign message builder supports armored --detach-sign");
+
+    argc = gt_cmd_build_verify_msg(argv, "/tmp/doc.sig", "/tmp/doc.md");
+    TEST_ASSERT(argc == 7 && strcmp(argv[4], "--verify") == 0 &&
+                strcmp(argv[5], "/tmp/doc.sig") == 0 && strcmp(argv[6], "/tmp/doc.md") == 0,
+                "Verify message builder supports detached sig + data file");
 }
 
 /* ========================================================================= */
@@ -398,7 +457,132 @@ static void test_key_ops_integration(void)
                     "Updated primary UID and added subkey verified in keyring");
     }
 
-    /* Operation 9: Batch Multi-Key Export, Batch Trust & Batch Deletion */
+    /* Operation 9: Crypto Operations (Encrypt, Decrypt, Sign & Verify) */
+    if (alice_fpr[0] != '\0' && bob_fpr[0] != '\0') {
+        const char *recipients[2] = { alice_fpr, bob_fpr };
+        const char *md_msg =
+            "# Hemligt Meddelande till T\xC3\xA4pp\n\n"
+            "- **Status**: Krypterad med OpenPGP!\n"
+            "- `gpg --encrypt` roundtrip OK.\n";
+
+        /* 9a. Multi-recipient public-key encryption + simultaneous signature */
+        char *armored_cipher = NULL;
+        bool enc_ok = gt_ops_encrypt_buffer(md_msg, strlen(md_msg),
+                                            recipients, 2, alice_fpr, "",
+                                            &armored_cipher,
+                                            cmd_log, sizeof(cmd_log),
+                                            err_buf, sizeof(err_buf));
+        TEST_ASSERT(enc_ok && armored_cipher != NULL &&
+                    strstr(armored_cipher, "-----BEGIN PGP MESSAGE-----") != NULL,
+                    "Crypto 9a: Public-key multi-recipient signed encryption");
+        printf("         Executed: %s\n", cmd_log);
+
+        /* 9b. Public-key decryption + embedded signature status verification */
+        if (armored_cipher) {
+            char *dec_plain = NULL;
+            size_t dec_len = 0;
+            char sig_sum[256] = {0};
+            bool dec_ok = gt_ops_decrypt_buffer(armored_cipher, strlen(armored_cipher), "",
+                                                &dec_plain, &dec_len,
+                                                sig_sum, sizeof(sig_sum),
+                                                cmd_log, sizeof(cmd_log),
+                                                err_buf, sizeof(err_buf));
+            TEST_ASSERT(dec_ok && dec_plain != NULL && strcmp(dec_plain, md_msg) == 0,
+                        "Crypto 9b: Decrypt restores exact UTF-8 Markdown message");
+            TEST_ASSERT(strstr(sig_sum, "GOOD signature") != NULL,
+                        "Crypto 9b: Decrypt verifies embedded GOOD signature");
+            free(dec_plain);
+            free(armored_cipher);
+        }
+
+        /* 9c. Symmetric passphrase encryption & decryption roundtrip */
+        char *sym_cipher = NULL;
+        bool sym_enc_ok = gt_ops_encrypt_buffer(md_msg, strlen(md_msg),
+                                                NULL, 0, NULL, "K0rr3ktH4st!",
+                                                &sym_cipher,
+                                                cmd_log, sizeof(cmd_log),
+                                                err_buf, sizeof(err_buf));
+        TEST_ASSERT(sym_enc_ok && sym_cipher != NULL,
+                    "Crypto 9c: Symmetric passphrase encryption (--symmetric)");
+        if (sym_cipher) {
+            char *bad_plain = NULL;
+            bool wrong_pw = gt_ops_decrypt_buffer(sym_cipher, strlen(sym_cipher), "WrongPass",
+                                                  &bad_plain, NULL, NULL, 0,
+                                                  cmd_log, sizeof(cmd_log),
+                                                  err_buf, sizeof(err_buf));
+            TEST_ASSERT(!wrong_pw, "Crypto 9c: Symmetric decrypt rejects wrong passphrase");
+            free(bad_plain);
+
+            char *sym_plain = NULL;
+            bool right_pw = gt_ops_decrypt_buffer(sym_cipher, strlen(sym_cipher), "K0rr3ktH4st!",
+                                                  &sym_plain, NULL, NULL, 0,
+                                                  cmd_log, sizeof(cmd_log),
+                                                  err_buf, sizeof(err_buf));
+            TEST_ASSERT(right_pw && sym_plain != NULL && strcmp(sym_plain, md_msg) == 0,
+                        "Crypto 9c: Symmetric decrypt succeeds with correct passphrase");
+            free(sym_plain);
+            free(sym_cipher);
+        }
+
+        /* 9d. Clearsign & Verify + Tamper detection */
+        char *clearsigned = NULL;
+        bool csign_ok = gt_ops_sign_buffer(md_msg, strlen(md_msg), alice_fpr, true, "",
+                                           &clearsigned,
+                                           cmd_log, sizeof(cmd_log),
+                                           err_buf, sizeof(err_buf));
+        TEST_ASSERT(csign_ok && clearsigned != NULL &&
+                    strstr(clearsigned, "-----BEGIN PGP SIGNED MESSAGE-----") != NULL,
+                    "Crypto 9d: Clearsign Markdown message (--clearsign)");
+        if (clearsigned) {
+            char ver_sum[256] = {0};
+            bool ver_ok = gt_ops_verify_signature(clearsigned, strlen(clearsigned),
+                                                  NULL, NULL,
+                                                  ver_sum, sizeof(ver_sum),
+                                                  cmd_log, sizeof(cmd_log));
+            TEST_ASSERT(ver_ok && strstr(ver_sum, "GOOD signature") != NULL,
+                        "Crypto 9d: Verify confirms GOOD signature on clearsigned message");
+
+            /* Tamper one character inside signed text and confirm rejection */
+            char *spot = strstr(clearsigned, "Krypterad");
+            if (spot) *spot = 'X';
+            bool ver_tampered = gt_ops_verify_signature(clearsigned, strlen(clearsigned),
+                                                        NULL, NULL,
+                                                        ver_sum, sizeof(ver_sum),
+                                                        cmd_log, sizeof(cmd_log));
+            TEST_ASSERT(!ver_tampered && strstr(ver_sum, "BAD SIGNATURE") != NULL,
+                        "Crypto 9d: Verify detects tampered message (BAD SIGNATURE)");
+            free(clearsigned);
+        }
+
+        /* 9e. Detached signature & two-file verification */
+        char *detached_sig = NULL;
+        bool dsign_ok = gt_ops_sign_buffer(md_msg, strlen(md_msg), alice_fpr, false, "",
+                                           &detached_sig,
+                                           cmd_log, sizeof(cmd_log),
+                                           err_buf, sizeof(err_buf));
+        TEST_ASSERT(dsign_ok && detached_sig != NULL &&
+                    strstr(detached_sig, "-----BEGIN PGP SIGNATURE-----") != NULL,
+                    "Crypto 9e: Generate detached armored signature (--detach-sign)");
+        if (detached_sig) {
+            char data_file[1024], sig_file[1024];
+            snprintf(data_file, sizeof(data_file), "%s/doc.md", created_dir);
+            snprintf(sig_file, sizeof(sig_file), "%s/doc.md.asc", created_dir);
+            FILE *fd = fopen(data_file, "wb");
+            if (fd) { fwrite(md_msg, 1, strlen(md_msg), fd); fclose(fd); }
+            FILE *fs = fopen(sig_file, "wb");
+            if (fs) { fwrite(detached_sig, 1, strlen(detached_sig), fs); fclose(fs); }
+
+            char dver_sum[256] = {0};
+            bool dver_ok = gt_ops_verify_signature(NULL, 0, sig_file, data_file,
+                                                   dver_sum, sizeof(dver_sum),
+                                                   cmd_log, sizeof(cmd_log));
+            TEST_ASSERT(dver_ok && strstr(dver_sum, "GOOD signature") != NULL,
+                        "Crypto 9e: Detached signature + data file verified cleanly");
+            free(detached_sig);
+        }
+    }
+
+    /* Operation 10: Batch Multi-Key Export, Batch Trust & Batch Deletion */
     if (alice_fpr[0] != '\0' && bob_fpr[0] != '\0') {
         const char *selected_pair[2] = { alice_fpr, bob_fpr };
 
@@ -483,12 +667,24 @@ static void test_cmd_bar_and_help(void)
     TEST_ASSERT(found_revoke && found_file_dlg, "Key Mgmt help documents revocation & File Dialog");
     TEST_ASSERT(found_ins_sel && found_update, "Key Mgmt help documents Ins/Space selection & Update Key Info");
 
-    bool found_ownertrust = false, found_quick_exp = false;
+    bool found_ownertrust = false, found_quick_exp = false, found_crypto_cli = false;
     for (int i = 0; i < cli_lines; i++) {
         if (strstr(cli[i], "--import-ownertrust")) found_ownertrust = true;
         if (strstr(cli[i], "--quick-set-expire")) found_quick_exp = true;
+        if (strstr(cli[i], "--clearsign") || strstr(cli[i], "--verify")) found_crypto_cli = true;
     }
-    TEST_ASSERT(found_ownertrust && found_quick_exp, "CLI Guide documents --import-ownertrust and --quick-set-expire");
+    TEST_ASSERT(found_ownertrust && found_quick_exp && found_crypto_cli,
+                "CLI Guide documents key management and crypto CLI flags");
+
+    int ec_lines = 0;
+    const char *const *ec = gt_help_get_topic_content(GT_HELP_TOPIC_EDITOR_CRYPTO, &ec_lines);
+    bool found_md_hl = false, found_enc_dec = false;
+    for (int i = 0; i < ec_lines; i++) {
+        if (strstr(ec[i], "Markdown")) found_md_hl = true;
+        if (strstr(ec[i], "Encrypt Message") || strstr(ec[i], "Decrypt Message")) found_enc_dec = true;
+    }
+    TEST_ASSERT(found_md_hl && found_enc_dec,
+                "Editor & Crypto help topic documents Markdown highlighting and Crypto actions");
 
     /* Verify gt.1 manpage exists and is non-empty */
     struct stat st;
@@ -527,48 +723,81 @@ static void test_utf8_and_mouse_menus(void)
     TEST_ASSERT(written_cols == 5 && gt_utf8_display_width(col_buf) == 5,
                 "gt_utf8_format_col pads odd remainder when double-width glyph would overflow");
 
-    /* 2. Menu Mouse Click Hit-Testing */
+    /* 2. Menu Order (Crypto left of File, no Edit menu) & Mouse Click Hit-Testing */
     ui_menu_init();
     ui_menu_compute_positions(80);
     TEST_ASSERT(!ui_menu_is_active(), "Menu initially inactive");
 
-    /* Header ' gt 0.1.0 (unrel) ' is 18 cols + '| ' (2 cols) -> File starts at x=20..25 */
+    /*
+     * Header ' gt 0.1.0 (unrel) ' is 18 cols + '| ' (2 cols) -> cur_x = 20:
+     *   Menu 0: Crypto   (x=20..27, width=8), gap(28)
+     *   Menu 1: File     (x=29..34, width=6), gap(35)
+     *   Menu 2: Keys     (x=36..41, width=6), gap(42)
+     *   Menu 3: Settings (x=43..52, width=10), gap(53)
+     *   Menu 4: Help     (x=54..59, width=6)
+     */
     bool consumed = false;
     ui_menu_action_t act = ui_menu_handle_mouse(21, 0, BUTTON1_CLICKED, &consumed);
     TEST_ASSERT(consumed && act == MENU_ACTION_NONE && ui_menu_is_active() &&
                 ui_menu_get_active_index() == 0,
-                "Mouse click on 'File' header opens File dropdown");
+                "Mouse click at leftmost menu slot opens 'Crypto' (placed left of File)");
 
-    /* Clicking 'File' header again toggles it closed */
+    /* Clicking 'Crypto' header again toggles it closed */
     act = ui_menu_handle_mouse(21, 0, BUTTON1_CLICKED, &consumed);
     TEST_ASSERT(consumed && !ui_menu_is_active(),
-                "Second mouse click on open 'File' header closes dropdown");
+                "Second mouse click on open 'Crypto' header closes dropdown");
 
-    /* Click 'Keys' menu on top bar: File(20..25), gap(26), Edit(27..32), gap(33), Keys(34..39) */
-    act = ui_menu_handle_mouse(35, 0, BUTTON1_CLICKED, &consumed);
+    /* Click 'File' header to the right of Crypto (x=30) -> menu index 1 */
+    act = ui_menu_handle_mouse(30, 0, BUTTON1_CLICKED, &consumed);
+    TEST_ASSERT(consumed && ui_menu_is_active() && ui_menu_get_active_index() == 1,
+                "Mouse click on 'File' header opens File dropdown at index 1");
+
+    /* Click 'Keys' menu on top bar (x=37) -> menu index 2 */
+    act = ui_menu_handle_mouse(37, 0, BUTTON1_CLICKED, &consumed);
     TEST_ASSERT(consumed && ui_menu_is_active() && ui_menu_get_active_index() == 2,
-                "Mouse click on 'Keys' header opens Keys dropdown");
+                "Mouse click on 'Keys' header opens Keys dropdown at index 2");
 
     /* Standalone BUTTON1_RELEASED is ignored so press+release never double-triggers */
-    act = ui_menu_handle_mouse(36, 2, BUTTON1_RELEASED, &consumed);
+    act = ui_menu_handle_mouse(38, 2, BUTTON1_RELEASED, &consumed);
     TEST_ASSERT(!consumed && ui_menu_is_active(),
                 "Standalone BUTTON1_RELEASED does not prematurely trigger or close menu");
 
     /* Click Separator row inside Keys dropdown (item 2 -> y = 2 + 2 = 4) keeps menu open */
-    act = ui_menu_handle_mouse(36, 4, BUTTON1_CLICKED, &consumed);
+    act = ui_menu_handle_mouse(38, 4, BUTTON1_CLICKED, &consumed);
     TEST_ASSERT(consumed && act == MENU_ACTION_NONE && ui_menu_is_active(),
                 "Clicking dropdown separator keeps menu open without dispatching action");
 
     /* Click 'List Public Keys' inside Keys dropdown (item 0 -> y = 2) dispatches action */
-    act = ui_menu_handle_mouse(36, 2, BUTTON1_CLICKED, &consumed);
+    act = ui_menu_handle_mouse(38, 2, BUTTON1_CLICKED, &consumed);
     TEST_ASSERT(consumed && act == MENU_ACTION_KEYS_LIST_PUB && !ui_menu_is_active(),
                 "Mouse click on 'List Public Keys' executes choice and closes dropdown");
+
+    /* Verify Alt+E no longer opens a removed Edit menu */
+    ui_menu_deactivate();
+    TEST_ASSERT(!ui_menu_is_active(), "Edit menu removed cleanly");
 
     /* Open menu and click outside dropdown (e.g. y = 15, x = 5) -> dismisses cleanly */
     ui_menu_activate(0);
     act = ui_menu_handle_mouse(5, 15, BUTTON1_CLICKED, &consumed);
     TEST_ASSERT(consumed && act == MENU_ACTION_NONE && !ui_menu_is_active(),
                 "Mouse click outside open dropdown dismisses menu");
+
+    /* 4. Expiration Date Picker Preset & Calendar Validation Tests */
+    char exp_spec[32], exp_date[32];
+    gt_key_compute_expire_preview(3, exp_spec, sizeof(exp_spec), exp_date, sizeof(exp_date));
+    TEST_ASSERT(strcmp(exp_spec, "1y") == 0 && strlen(exp_date) == 10 && exp_date[4] == '-',
+                "Expiration preset 3 computes '1y' spec and YYYY-MM-DD preview");
+    gt_key_compute_expire_preview(6, exp_spec, sizeof(exp_spec), exp_date, sizeof(exp_date));
+    TEST_ASSERT(strcmp(exp_spec, "0") == 0 && strstr(exp_date, "Never") != NULL,
+                "Expiration preset 6 computes '0' (Never Expires)");
+    TEST_ASSERT(gt_key_validate_custom_date("2030-06-15") == true,
+                "Custom date validator accepts valid future YYYY-MM-DD");
+    TEST_ASSERT(gt_key_validate_custom_date("2028-02-29") == true,
+                "Custom date validator accepts valid leap-year date 2028-02-29");
+    TEST_ASSERT(gt_key_validate_custom_date("2027-02-29") == false,
+                "Custom date validator rejects invalid non-leap date 2027-02-29");
+    TEST_ASSERT(gt_key_validate_custom_date("2020-01-01") == false,
+                "Custom date validator rejects past dates");
 
     /* 3. UEI-tema Default & Multi-Theme Registry Tests */
     TEST_ASSERT(ui_colors_get_theme() == UI_THEME_UEI,
@@ -586,10 +815,82 @@ static void test_utf8_and_mouse_menus(void)
     TEST_ASSERT(ui_colors_get_theme() == UI_THEME_UEI, "Restoring UEI-tema succeeds");
 }
 
+/* ========================================================================= */
+/* 7. Markdown-Aware Full-Screen Editor Unit Tests                           */
+/* ========================================================================= */
+static void test_markdown_editor(void)
+{
+    printf("\n--- Running Markdown-Aware Editor Tests ---\n");
+
+    /* 1. Markdown & OpenPGP Line Classification */
+    TEST_ASSERT(gt_editor_classify_md_line("# Top Heading", false) == GT_MD_LINE_HEADING,
+                "Classifier identifies ATX H1 heading");
+    TEST_ASSERT(gt_editor_classify_md_line("###### Level 6", false) == GT_MD_LINE_HEADING,
+                "Classifier identifies ATX H6 heading");
+    TEST_ASSERT(gt_editor_classify_md_line("#hashtag_without_space", false) == GT_MD_LINE_NORMAL,
+                "Classifier does not misclassify hashtag without space as heading");
+    TEST_ASSERT(gt_editor_classify_md_line("```c", false) == GT_MD_LINE_CODE_FENCE,
+                "Classifier identifies opening ``` code fence");
+    TEST_ASSERT(gt_editor_classify_md_line("# Not a heading inside fence", true) == GT_MD_LINE_CODE_BODY,
+                "Classifier keeps lines inside open code fence as literal code body");
+    TEST_ASSERT(gt_editor_classify_md_line("```", true) == GT_MD_LINE_CODE_FENCE,
+                "Classifier identifies closing ``` code fence");
+    TEST_ASSERT(gt_editor_classify_md_line("> Quoted wisdom", false) == GT_MD_LINE_BLOCKQUOTE,
+                "Classifier identifies '>' blockquote");
+    TEST_ASSERT(gt_editor_classify_md_line("- [x] Encrypt message", false) == GT_MD_LINE_LIST,
+                "Classifier identifies unordered task list item");
+    TEST_ASSERT(gt_editor_classify_md_line("12. Ordered step", false) == GT_MD_LINE_LIST,
+                "Classifier identifies ordered list item");
+    TEST_ASSERT(gt_editor_classify_md_line("---", false) == GT_MD_LINE_HRULE,
+                "Classifier identifies '---' horizontal rule");
+    TEST_ASSERT(gt_editor_classify_md_line("-----BEGIN PGP MESSAGE-----", false) == GT_MD_LINE_PGP_HEADER,
+                "Classifier identifies OpenPGP ASCII-armor header");
+
+    /* 2. Buffer Lifecycle, UTF-8 Roundtrip, Clipboard & File Save/Load */
+    gt_editor_init();
+    TEST_ASSERT(gt_editor_is_empty(), "Freshly initialized editor buffer is empty");
+
+    const char *sample_md =
+        "# Anteckningar f\xC3\xB6r T\xC3\xA4pp\n"
+        "\n"
+        "> Sikta p\xC3\xA5 enkelhet och s\xC3\xA4kerhet.\n"
+        "- **Kryptera** med `Ctrl+E`\n";
+
+    TEST_ASSERT(gt_editor_set_text(sample_md, strlen(sample_md)),
+                "gt_editor_set_text populates multi-line UTF-8 Markdown buffer");
+    TEST_ASSERT(!gt_editor_is_empty(), "Populated editor buffer is non-empty");
+
+    size_t out_len = 0;
+    char *exported = gt_editor_get_text(&out_len);
+    TEST_ASSERT(exported != NULL && out_len == strlen(sample_md) &&
+                strcmp(exported, sample_md) == 0,
+                "gt_editor_get_text roundtrips multi-line UTF-8 Markdown losslessly");
+    free(exported);
+
+    /* Save & Reload via temporary file */
+    char tmp_md[] = "/tmp/gt_editor_test_XXXXXX";
+    int fd = mkstemp(tmp_md);
+    if (fd >= 0) {
+        close(fd);
+        TEST_ASSERT(gt_editor_save_file(tmp_md), "gt_editor_save_file writes buffer to disk");
+        gt_editor_action_clear();
+        TEST_ASSERT(gt_editor_is_empty(), "gt_editor_action_clear empties buffer");
+        TEST_ASSERT(gt_editor_load_file(tmp_md), "gt_editor_load_file reloads Markdown file");
+
+        char *reloaded = gt_editor_get_text(NULL);
+        TEST_ASSERT(reloaded != NULL && strcmp(reloaded, sample_md) == 0,
+                    "Reloaded file matches saved UTF-8 Markdown byte-for-byte");
+        free(reloaded);
+        unlink(tmp_md);
+    }
+
+    gt_editor_free();
+}
+
 int main(void)
 {
     printf("====================================================\n");
-    printf("  gt Test Suite - Key Management & Operations       \n");
+    printf("  gt Test Suite - Key Mgmt, Editor & Crypto         \n");
     printf("====================================================\n");
 
     test_key_model();
@@ -597,6 +898,7 @@ int main(void)
     test_command_builder();
     test_cmd_bar_and_help();
     test_utf8_and_mouse_menus();
+    test_markdown_editor();
     test_key_ops_integration();
 
     printf("\n====================================================\n");

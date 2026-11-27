@@ -1,10 +1,11 @@
 /**
  * @file gpg_ops.c
- * @brief Implementation of single-key, multi-selected key, and key-update operations.
+ * @brief Implementation of key management and message cryptographic operations.
  *
  * Coordinates GPG command builders and subprocess pipe execution for creating,
  * importing, batch exporting, batch deleting, trust management, signing,
- * revoking, and updating key metadata (UIDs, expiration dates, and subkeys).
+ * revoking, updating key metadata (UIDs, expiration dates, and subkeys), and
+ * message encryption, decryption, signing, and verification.
  *
  * @author Anders Sikvall
  * @date 2026-11-27
@@ -14,6 +15,7 @@
 #include "gpg/gpg_runner.h"
 #include "gpg/gpg_parse.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /**
@@ -441,4 +443,201 @@ bool gt_ops_add_subkey(const char *fingerprint, const char *algo,
     bool success = executed && (res.exit_code == 0);
     gt_gpg_result_free(&res);
     return success;
+}
+
+/**
+ * @brief Extract human-readable signature verification summary from GPG status-fd output.
+ */
+static bool extract_sig_status(const char *status_buf, const char *stderr_buf,
+                               char *summary_out, size_t summary_cap)
+{
+    if (summary_out && summary_cap > 0) {
+        summary_out[0] = '\0';
+    }
+
+    if (!status_buf) {
+        if (summary_out && summary_cap > 0 && stderr_buf) {
+            snprintf(summary_out, summary_cap, "%s", stderr_buf);
+        }
+        return false;
+    }
+
+    const char *good = strstr(status_buf, "[GNUPG:] GOODSIG ");
+    if (good) {
+        const char *info = good + strlen("[GNUPG:] GOODSIG ");
+        const char *eol = strchr(info, '\n');
+        int len = eol ? (int)(eol - info) : (int)strlen(info);
+        if (summary_out && summary_cap > 0) {
+            snprintf(summary_out, summary_cap, "GOOD signature from %.*s", len, info);
+        }
+        return true;
+    }
+
+    const char *bad = strstr(status_buf, "[GNUPG:] BADSIG ");
+    if (bad) {
+        const char *info = bad + strlen("[GNUPG:] BADSIG ");
+        const char *eol = strchr(info, '\n');
+        int len = eol ? (int)(eol - info) : (int)strlen(info);
+        if (summary_out && summary_cap > 0) {
+            snprintf(summary_out, summary_cap, "BAD SIGNATURE from %.*s", len, info);
+        }
+        return false;
+    }
+
+    const char *nopub = strstr(status_buf, "[GNUPG:] NO_PUBKEY ");
+    if (nopub) {
+        const char *info = nopub + strlen("[GNUPG:] NO_PUBKEY ");
+        const char *eol = strchr(info, '\n');
+        int len = eol ? (int)(eol - info) : (int)strlen(info);
+        if (summary_out && summary_cap > 0) {
+            snprintf(summary_out, summary_cap, "Cannot verify: missing public key %.*s", len, info);
+        }
+        return false;
+    }
+
+    if (summary_out && summary_cap > 0) {
+        if (stderr_buf && stderr_buf[0] != '\0') {
+            snprintf(summary_out, summary_cap, "%s", stderr_buf);
+        } else {
+            snprintf(summary_out, summary_cap, "No valid OpenPGP signature found.");
+        }
+    }
+    return false;
+}
+
+bool gt_ops_encrypt_buffer(const char *plaintext, size_t plain_len,
+                           const char *const recipients[], int recipient_count,
+                           const char *signer_fpr, const char *passphrase,
+                           char **out_armored,
+                           char *cmd_out, size_t cmd_cap,
+                           char *err_out, size_t err_cap)
+{
+    if (!plaintext || !out_armored) {
+        return false;
+    }
+    *out_armored = NULL;
+
+    const char *argv[GT_CMD_MAX_ARGS];
+    if (gt_cmd_build_encrypt(argv, recipients, recipient_count, true,
+                             signer_fpr, passphrase, NULL) == 0) {
+        return false;
+    }
+
+    gt_gpg_result_t res;
+    bool executed = gt_gpg_run(argv, plaintext, plain_len, &res);
+    copy_cmd_and_err(&res, cmd_out, cmd_cap, err_out, err_cap);
+
+    bool success = executed && (res.exit_code == 0) && res.stdout_buf != NULL;
+    if (success) {
+        /* Transfer ownership of stdout_buf directly to caller */
+        *out_armored = res.stdout_buf;
+        res.stdout_buf = NULL;
+        res.stdout_len = 0;
+    }
+
+    gt_gpg_result_free(&res);
+    return success;
+}
+
+bool gt_ops_decrypt_buffer(const char *ciphertext, size_t cipher_len,
+                           const char *passphrase,
+                           char **out_plain, size_t *out_plain_len,
+                           char *sig_summary, size_t sig_cap,
+                           char *cmd_out, size_t cmd_cap,
+                           char *err_out, size_t err_cap)
+{
+    if (!ciphertext || cipher_len == 0 || !out_plain) {
+        return false;
+    }
+    *out_plain = NULL;
+    if (out_plain_len) *out_plain_len = 0;
+    if (sig_summary && sig_cap > 0) sig_summary[0] = '\0';
+
+    const char *argv[GT_CMD_MAX_ARGS];
+    if (gt_cmd_build_decrypt(argv, passphrase, NULL, NULL) == 0) {
+        return false;
+    }
+
+    gt_gpg_result_t res;
+    bool executed = gt_gpg_run(argv, ciphertext, cipher_len, &res);
+    copy_cmd_and_err(&res, cmd_out, cmd_cap, err_out, err_cap);
+
+    bool success = executed && (res.exit_code == 0);
+    if (success) {
+        if (res.stdout_buf) {
+            *out_plain = res.stdout_buf;
+            if (out_plain_len) *out_plain_len = res.stdout_len;
+            res.stdout_buf = NULL;
+            res.stdout_len = 0;
+        } else {
+            *out_plain = (char *)calloc(1, 1);
+        }
+
+        if (sig_summary && sig_cap > 0 && res.status_buf &&
+            (strstr(res.status_buf, "GOODSIG") || strstr(res.status_buf, "BADSIG") ||
+             strstr(res.status_buf, "ERRSIG"))) {
+            extract_sig_status(res.status_buf, NULL, sig_summary, sig_cap);
+        }
+    }
+
+    gt_gpg_result_free(&res);
+    return success;
+}
+
+bool gt_ops_sign_buffer(const char *plaintext, size_t plain_len,
+                        const char *signer_fpr, bool clearsign,
+                        const char *passphrase,
+                        char **out_signed,
+                        char *cmd_out, size_t cmd_cap,
+                        char *err_out, size_t err_cap)
+{
+    if (!plaintext || !out_signed) {
+        return false;
+    }
+    *out_signed = NULL;
+
+    const char *argv[GT_CMD_MAX_ARGS];
+    if (gt_cmd_build_sign_msg(argv, signer_fpr, clearsign, passphrase, NULL) == 0) {
+        return false;
+    }
+
+    gt_gpg_result_t res;
+    bool executed = gt_gpg_run(argv, plaintext, plain_len, &res);
+    copy_cmd_and_err(&res, cmd_out, cmd_cap, err_out, err_cap);
+
+    bool success = executed && (res.exit_code == 0) && res.stdout_buf != NULL;
+    if (success) {
+        *out_signed = res.stdout_buf;
+        res.stdout_buf = NULL;
+        res.stdout_len = 0;
+    }
+
+    gt_gpg_result_free(&res);
+    return success;
+}
+
+bool gt_ops_verify_signature(const char *signed_buf, size_t signed_len,
+                             const char *sig_file, const char *data_file,
+                             char *summary_out, size_t summary_cap,
+                             char *cmd_out, size_t cmd_cap)
+{
+    const char *argv[GT_CMD_MAX_ARGS];
+    if (gt_cmd_build_verify_msg(argv, sig_file, data_file) == 0) {
+        return false;
+    }
+
+    const void *in_ptr = (sig_file && sig_file[0] != '\0') ? NULL : signed_buf;
+    size_t in_len      = (sig_file && sig_file[0] != '\0') ? 0    : signed_len;
+
+    gt_gpg_result_t res;
+    bool executed = gt_gpg_run(argv, in_ptr, in_len, &res);
+    if (cmd_out && cmd_cap > 0) {
+        snprintf(cmd_out, cmd_cap, "%s", res.command_str);
+    }
+
+    bool good = extract_sig_status(res.status_buf, res.stderr_buf, summary_out, summary_cap);
+    bool valid = executed && (res.exit_code == 0) && good;
+
+    gt_gpg_result_free(&res);
+    return valid;
 }
