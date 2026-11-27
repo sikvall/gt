@@ -3,7 +3,8 @@
  * @brief Implementation of Borland-style color definitions.
  *
  * Sets up ncurses color pairs to recreate the iconic Borland Turbo Vision look:
- * dark blue workspace, light cyan/gray menu and status banners, accented hotkeys.
+ * dark blue workspace, light cyan/gray menu and status banners, dark terminal
+ * command line strip above the status bar, and accented hotkeys.
  *
  * @author Anders Sikvall
  * @date 2026-11-27
@@ -61,7 +62,7 @@ bool ui_colors_init(void)
 
     /*
      * Pair 7: Status Bar Function Keys
-     * Red/Yellow text on Cyan for key highlights (e.g., F10, F1).
+     * Red/Yellow text on Cyan for key highlights (e.g., F9, F10, F1).
      */
     init_pair(UI_COLOR_PAIR_STATUS_KEY, COLOR_RED, COLOR_CYAN);
 
@@ -85,9 +86,21 @@ bool ui_colors_init(void)
 
     /*
      * Pair 11: Top Menu Application Title
-     * Bold Yellow / White on Cyan for application brand visibility.
+     * Bold Blue on Cyan for application brand visibility.
      */
     init_pair(UI_COLOR_PAIR_APP_TITLE, COLOR_BLUE, COLOR_CYAN);
+
+    /*
+     * Pair 12: Educational GPG Command Line Bar (row above status bar)
+     * Crisp White terminal command text on Black background.
+     */
+    init_pair(UI_COLOR_PAIR_CMDBAR, COLOR_WHITE, COLOR_BLACK);
+
+    /*
+     * Pair 13: Educational GPG Command Line Bar Prompt Prefix
+     * Bright Yellow prompt label on Black background.
+     */
+    init_pair(UI_COLOR_PAIR_CMDBAR_LBL, COLOR_YELLOW, COLOR_BLACK);
 
     return true;
 }

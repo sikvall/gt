@@ -1,10 +1,11 @@
 /**
  * @file main.c
- * @brief Entry point and main event loop for the gt application.
+ * @brief Entry point, CLI flag handler, and main event loop for gt.
  *
- * Sets up the UTF-8 environment, initializes ncurses with Borland-style
- * color palette, manages terminal resizing, routes input through the
- * menu and desktop systems, and cleans up resources on exit.
+ * Sets up the UTF-8 environment, handles standard --help/--version CLI flags,
+ * initializes ncursesw with the Borland Turbo Vision color palette, hooks GPG
+ * command execution into the educational command bar above the status line,
+ * and routes keyboard events across menus, views, and help modals.
  *
  * @author Anders Sikvall
  * @date 2026-11-27
@@ -12,15 +13,40 @@
 
 #include "version.h"
 #include "i18n.h"
+#include "gpg/gpg_runner.h"
 #include "ui/colors.h"
 #include "ui/layout.h"
 #include "ui/status.h"
 #include "ui/menu.h"
+#include "ui/key_view.h"
+#include "ui/help_view.h"
 
 #include <locale.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 #include <curses.h>
+
+/**
+ * @brief Print command-line usage help to standard output and return.
+ */
+static void print_cli_help(const char *prog_name)
+{
+    printf("Usage: %s [OPTION]\n\n", prog_name ? prog_name : GT_PROJECT_NAME);
+    printf("%s (%s) - %s\n", GT_PROJECT_NAME, GT_VERSION_STRING, GT_PROJECT_DESC);
+    printf("A Borland-inspired UTF-8 Text User Interface (TUI) for GnuPG that\n");
+    printf("simplifies key management while teaching GPG command-line usage.\n\n");
+    printf("Options:\n");
+    printf("  -h, --help      Display this help message and exit\n");
+    printf("  -V, --version   Display version and build metadata and exit\n\n");
+    printf("TUI Keybindings:\n");
+    printf("  F9  / Ctrl+T    Activate top menu bar\n");
+    printf("  Alt+<Letter>    Open menu directly (Alt+F, E, K, C, S, H)\n");
+    printf("  F1  / Ctrl+G    Open built-in Help & GPG CLI Reference\n");
+    printf("  F10 / F12       Quit application (also Ctrl+Q or Alt+X)\n");
+    printf("  F11             Reserved for window manager fullscreen (ignored)\n\n");
+    printf("See 'man 1 gt' for complete documentation.\n");
+}
 
 /**
  * @brief Draw a centered welcome box in the client workspace when running in full resolution.
@@ -36,8 +62,8 @@ static void draw_welcome_dialog(const ui_layout_t *layout)
         return;
     }
 
-    int box_width  = 58;
-    int box_height = 10;
+    int box_width  = 60;
+    int box_height = 11;
     int box_x = (layout->cols - box_width) / 2;
     int box_y = layout->client_top + (layout->client_height - box_height) / 2;
 
@@ -84,14 +110,14 @@ static void draw_welcome_dialog(const ui_layout_t *layout)
     mvaddstr(box_y + 2, ver_x, ver_buf);
 
     const char *msg1 = "Press F9 (or Ctrl+T) to access top menu bar";
-    const char *msg2 = "Use Alt+F, Alt+E, Alt+K, Alt+C, Alt+S, Alt+H for menus";
-    const char *msg3 = "Press F10 or F12 (or Ctrl+Q, Alt+X) to quit";
-    const char *msg4 = "F1 / Ctrl+G: Help  |  F11 is reserved for window manager";
+    const char *msg2 = "Alt+K: Key Manager  |  Alt+F, E, C, S, H: Menus";
+    const char *msg3 = "Watch the 'GPG $' bar below to learn GPG commands!";
+    const char *msg4 = "F1 / Ctrl+G: Built-in Help  |  F10 / F12 / Ctrl+Q: Quit";
 
     mvaddstr(box_y + 4, box_x + (box_width - (int)strlen(msg1)) / 2, msg1);
     mvaddstr(box_y + 5, box_x + (box_width - (int)strlen(msg2)) / 2, msg2);
     mvaddstr(box_y + 6, box_x + (box_width - (int)strlen(msg3)) / 2, msg3);
-    mvaddstr(box_y + 7, box_x + (box_width - (int)strlen(msg4)) / 2, msg4);
+    mvaddstr(box_y + 8, box_x + (box_width - (int)strlen(msg4)) / 2, msg4);
 
     attroff(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
 }
@@ -118,7 +144,7 @@ static bool handle_menu_action(ui_menu_action_t action)
             ui_status_set(UI_STATUS_INFO, "Action: Save message selected.");
             break;
         case MENU_ACTION_FILE_COMMAND_LOG:
-            ui_status_set(UI_STATUS_INFO, "Action: Command execution log opened.");
+            gt_key_view_action_preview_cmd();
             break;
 
         case MENU_ACTION_EDIT_CUT:
@@ -135,22 +161,24 @@ static bool handle_menu_action(ui_menu_action_t action)
             break;
 
         case MENU_ACTION_KEYS_LIST_PUB:
-            ui_status_set(UI_STATUS_INFO, "Action: Listing public keys (gpg --list-keys).");
+            gt_key_view_open(false);
             break;
         case MENU_ACTION_KEYS_LIST_SEC:
-            ui_status_set(UI_STATUS_INFO, "Action: Listing secret keys (gpg --list-secret-keys).");
+            gt_key_view_open(true);
             break;
         case MENU_ACTION_KEYS_SEARCH:
-            ui_status_set(UI_STATUS_INFO, "Action: Key search dialog.");
+            gt_key_view_open(false);
             break;
         case MENU_ACTION_KEYS_IMPORT:
-            ui_status_set(UI_STATUS_INFO, "Action: Import key dialog.");
+            gt_key_view_action_import();
             break;
         case MENU_ACTION_KEYS_EXPORT:
-            ui_status_set(UI_STATUS_INFO, "Action: Export key dialog.");
+            gt_key_view_open(false);
+            gt_key_view_action_export();
             break;
         case MENU_ACTION_KEYS_GENERATE:
-            ui_status_set(UI_STATUS_INFO, "Action: Generate keypair dialog.");
+            gt_key_view_open(false);
+            gt_key_view_action_create();
             break;
 
         case MENU_ACTION_CRYPTO_ENCRYPT:
@@ -180,13 +208,16 @@ static bool handle_menu_action(ui_menu_action_t action)
             break;
 
         case MENU_ACTION_HELP_SHORTCUTS:
-            ui_status_set(UI_STATUS_INFO, "Help: F9/Ctrl+T: Menu | F10/F12/Ctrl+Q: Quit | F1/Ctrl+G: Help | F11: Reserved");
+            gt_help_show(GT_HELP_TOPIC_SHORTCUTS);
+            break;
+        case MENU_ACTION_HELP_KEY_MGMT:
+            gt_help_show(GT_HELP_TOPIC_KEY_MGMT);
             break;
         case MENU_ACTION_HELP_CLI_GUIDE:
-            ui_status_set(UI_STATUS_INFO, "Help: GPG command-line educational reference.");
+            gt_help_show(GT_HELP_TOPIC_CLI_GUIDE);
             break;
         case MENU_ACTION_HELP_ABOUT:
-            ui_status_set(UI_STATUS_INFO, "gt version %s - GPG Text User Interface.", GT_VERSION_STRING);
+            gt_help_show_about();
             break;
 
         case MENU_ACTION_NONE:
@@ -197,12 +228,30 @@ static bool handle_menu_action(ui_menu_action_t action)
     return true;
 }
 
-int main(void)
+int main(int argc, char *argv[])
 {
     /* 1. Ensure wide-character / UTF-8 locale and i18n support */
     i18n_init();
 
-    /* 2. Initialize ncurses screen */
+    /* 2. Handle standard non-interactive CLI options (--help / --version) */
+    for (int i = 1; i < argc; i++) {
+        if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
+            print_cli_help(argv[0]);
+            return 0;
+        }
+        if (strcmp(argv[i], "-V") == 0 || strcmp(argv[i], "-v") == 0 ||
+            strcmp(argv[i], "--version") == 0) {
+            printf("%s %s (built %s %s)\n",
+                   GT_PROJECT_NAME, GT_VERSION_STRING,
+                   GT_BUILD_DATE, GT_BUILD_TIME);
+            return 0;
+        }
+        fprintf(stderr, "%s: unrecognized option '%s'\nTry '%s --help' for more information.\n",
+                GT_PROJECT_NAME, argv[i], argv[0]);
+        return 1;
+    }
+
+    /* 3. Initialize ncurses screen */
     initscr();
     raw();
     noecho();
@@ -212,23 +261,31 @@ int main(void)
     /* Low ESC delay for responsive Alt+<Key> hotkeys without 1-second lag */
     set_escdelay(25);
 
-    /* 3. Initialize UI subsystems */
+    /* 4. Initialize UI subsystems and bind live GPG command observer */
     ui_colors_init();
     ui_status_init();
     ui_menu_init();
+    gt_gpg_set_cmd_hook(ui_status_set_command);
 
     ui_layout_t layout;
     ui_layout_update(&layout);
 
-    ui_status_set(UI_STATUS_INFO, "Welcome to %s %s. F9:Menu, F10/F12:Quit, F1:Help.", GT_PROJECT_NAME, GT_VERSION_STRING);
+    ui_status_set(UI_STATUS_INFO, "Welcome to %s %s. Press F1 (Ctrl+G) for Help.",
+                  GT_PROJECT_NAME, GT_VERSION_STRING);
 
     bool running = true;
 
-    /* 4. Main Event Loop */
+    /* 5. Main Event Loop */
     while (running) {
         /* Render components */
         ui_desktop_render(&layout);
-        draw_welcome_dialog(&layout);
+
+        if (gt_key_view_is_open()) {
+            gt_key_view_render(&layout);
+        } else {
+            draw_welcome_dialog(&layout);
+        }
+
         ui_status_render(&layout);
         ui_menu_render(&layout);
 
@@ -257,10 +314,16 @@ int main(void)
         ui_menu_action_t action = ui_menu_handle_key(ch);
         if (action != MENU_ACTION_NONE) {
             running = handle_menu_action(action);
+            continue;
+        }
+
+        /* If menu did not consume key and key view is open, handle key view input */
+        if (!ui_menu_is_active() && gt_key_view_is_open()) {
+            gt_key_view_handle_key(ch);
         }
     }
 
-    /* 5. Clean up ncurses environment before returning to shell */
+    /* 6. Clean up ncurses environment before returning to shell */
     endwin();
 
     return 0;

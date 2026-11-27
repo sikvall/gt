@@ -1,0 +1,296 @@
+.\" ============================================================================
+.\" gt.1 - Manual page for gt (GPG Text User Interface)
+.\" Keep strictly synchronized with src/ui/help_view.c and implemented features.
+.\" ============================================================================
+.TH GT 1 "November 2026" "gt 0.1.0 (unrel)" "User Commands"
+.SH NAME
+gt \- Borland-inspired Text User Interface (TUI) and CLI learning tool for GnuPG
+.SH SYNOPSIS
+.B gt
+.RI [ OPTION ]
+.SH DESCRIPTION
+.B gt
+is a fast, UTF-8 aware Text User Interface (TUI) for GNU Privacy Guard
+.RB ( gpg (1)),
+built in C using
+.B ncursesw
+with a classic Borland Turbo Vision color palette.
+.PP
+Beyond making daily GPG key management and cryptographic tasks faster and less
+error-prone, a core objective of
+.B gt
+is
+.IR educational :
+teaching users how GPG operates on the command line. Every time
+.B gt
+executes a GPG operation in the background, the exact
+.B gpg
+command line is displayed immediately on the dedicated command bar located one
+row above the bottom status line (and in the full Command Preview dialog).
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Display command-line usage summary and keybinding overview, then exit.
+.TP
+.BR \-V ", " \-v ", " \-\-version
+Display version number and compilation timestamp, then exit.
+.SH INTERFACE LAYOUT
+At the baseline terminal resolution of
+.B 80x24
+or larger, all interface elements are enabled:
+.TP
+.B Top Menu Bar (Row 0)
+Displays the application name and version
+.RB ( "gt 0.1.0 (unrel)" )
+on the left, followed by top-level pull-down menus with highlighted unique
+first-letter hotkeys.
+.TP
+.B Main Workspace (Rows 1 .. LINES\-3)
+Houses the Borland desktop canvas, the interactive Key Manager table and
+subkey inspector, modal File Dialogs, and built-in Help viewers.
+.TP
+.B Educational GPG Command Bar (Row LINES\-2)
+Positioned immediately above the bottom status line, prefixed with
+.BR "GPG $" .
+Shows the latest executed
+.B gpg
+command line (or shell pipeline) in real time so you can learn and reproduce
+operations directly in your shell.
+.TP
+.B Bottom Status Line (Row LINES\-1)
+Displays the outcome of the most recent operation (Info, Success, Notice, or
+Error) on the left, and function-key reminders on the right.
+.PP
+When the terminal window is resized below
+.BR 80x24 ,
+.B gt
+automatically enters degraded
+.I Compact Mode
+(indicated by
+.B [<80x24 Compact]
+on the status line), hiding secondary hints and collapsing auxiliary bars if
+vertical height drops below 12 rows.
+.SH MENUS AND KEYBINDINGS
+To ensure seamless operation inside terminal multiplexers such as
+.BR byobu (1),
+.BR tmux (1),
+and
+.BR screen (1)
+where function keys may already be bound, every function key has a
+.B Ctrl
+or
+.B Alt
+equivalent.
+.SS Global Keys
+.TP
+.BR F9 " or " Ctrl+T
+Activate or close the top menu bar.
+.TP
+.BR F10 ", " F12 ", " Ctrl+Q ", or " Alt+X
+Quit
+.B gt
+cleanly.
+.TP
+.BR F1 " or " Ctrl+G
+Open the multi-topic built-in Help & GPG CLI Reference viewer.
+.TP
+.B F11
+Strictly
+.B reserved
+and ignored by
+.B gt
+so it never conflicts with desktop window manager fullscreen toggles.
+.SS Top-Level Menus (Alt + First Letter)
+No two top-level menus share the same starting letter:
+.TP
+.BR Alt+F " \- " File
+New Message, Open File, Save Message, Command Log (full GPG command preview),
+and Exit.
+.TP
+.BR Alt+E " \- " Edit
+Cut, Copy, Paste, and Clear Buffer.
+.TP
+.BR Alt+K " \- " Keys
+List Public Keys, List Secret Keys, Search Keys, Import Key, Export Key, and
+Generate Keypair.
+.TP
+.BR Alt+C " \- " Crypto
+Encrypt Message, Decrypt Message, Sign Message, and Verify Signature.
+.TP
+.BR Alt+S " \- " Settings
+GPG Executable Path, Keyserver Config, Display Options, and Color Preferences.
+.TP
+.BR Alt+H " \- " Help
+Keyboard Shortcuts, Key Management Help, GPG CLI Guide, and About gt.
+.SH KEY MANAGEMENT
+Opening
+.B Keys -> List Public Keys
+or
+.B Keys -> List Secret Keys
+displays the interactive Key Manager table showing key type
+.RB ( pub / sec ),
+Key ID, primary User ID, creation date, expiration date, and owner trust,
+accompanied by a detail pane showing the full 40-character hexadecimal
+fingerprint, algorithm, key bit length, capability flags
+.RB ( [E] "ncrypt, " [S] "ign, " [C] "ertify, " [A] "uthenticate),"
+and subkeys.
+.PP
+The following single-key actions are available inside the Key Manager:
+.TP
+.B C \- Create Keypair
+Prompts for Real Name, Email, and Comment, then generates a new RSA-3072
+primary and encryption subkey pair (1-year default expiration) in non-blocking
+batch mode.
+.TP
+.B I \- Import Key
+Opens the modal File Dialog to import an existing ASCII-armored
+.RB ( *.asc )
+or binary GPG key file into your keyring.
+.TP
+.B T \- Set Owner Trust
+Prompts to assign owner trust on the selected key:
+.BR 1 " = Undefined, " 2 " = Never, " 3 " = Marginal, " 4 " = Full, " 5 " = Ultimate."
+.TP
+.B E \- Export Key
+Exports the selected public key (when viewing public keys) or secret key (when
+viewing secret keys) in ASCII-armored format to a destination chosen via the
+File Dialog.
+.TP
+.B S \- Sign Key
+Signs/certifies the selected key using your default local secret key on the
+keyring.
+.TP
+.B D \- Delete Key
+Deletes the selected public or secret key from the keyring after explicit
+.B [y/N]
+confirmation.
+.TP
+.B R \- Generate Revocation Certificate
+Prompts via the File Dialog for an output filename (defaulting to
+.IR <KeyID>\-revoke.asc )
+and generates an ASCII-armored revocation certificate for the selected key.
+.TP
+.B P \- Preview CLI Command
+Opens a multi-line modal displaying the full, unwrapped
+.B gpg
+command line most recently executed.
+.TP
+.B Esc
+Close the Key Manager view and return to the main desktop.
+.SH FILE DIALOG
+Whenever
+.B gt
+needs to open or save a file (importing keys, exporting keys, saving revocation
+certificates), it opens a modal Borland-style File Dialog:
+.IP \(bu 2
+.BR Tab " / " Shift+Tab :
+Cycle focus across the Directory/File List, the editable File Name input box,
+the
+.BR [Open] / [Save]
+button, and the
+.B [Cancel]
+button.
+.IP \(bu 2
+.BR Up " / " Down " / " PgUp " / " PgDn :
+Navigate directory and file entries (directories are listed first, starting
+with
+.B [..]
+for the parent directory).
+.IP \(bu 2
+.BR Enter :
+On a directory entry, enters that directory and refreshes the filtered list; on
+a file entry, copies its name into the File Name field and advances focus to
+the confirm button.
+.IP \(bu 2
+.BR Esc :
+Cancels the dialog without selecting a file.
+.SH EDUCATIONAL GPG COMMAND REFERENCE
+Below are the canonical
+.BR gpg (1)
+commands executed by
+.B gt
+and shown on the
+.B GPG $
+command bar:
+.TP
+.B List public or secret keys (machine-readable colon format)
+.nf
+gpg \-\-batch \-\-with\-colons \-\-fixed\-list\-mode \-\-fingerprint \-\-list\-keys
+gpg \-\-batch \-\-with\-colons \-\-fixed\-list\-mode \-\-fingerprint \-\-list\-secret\-keys
+.fi
+.TP
+.B Generate a new keypair (batch mode)
+.nf
+gpg \-\-batch \-\-status\-fd 3 \-\-gen\-key < batch\-params
+.fi
+.TP
+.B Import a key file
+.nf
+gpg \-\-batch \-\-status\-fd 3 \-\-import keyfile.asc
+.fi
+.TP
+.B Set owner trust (1..5)
+.nf
+echo "<FINGERPRINT>:5:" | gpg \-\-batch \-\-status\-fd 3 \-\-import\-ownertrust
+.fi
+.TP
+.B Export public or secret key (ASCII-armored)
+.nf
+gpg \-\-batch \-\-status\-fd 3 \-\-armor \-\-output pub.asc \-\-export <FPR>
+gpg \-\-batch \-\-status\-fd 3 \-\-armor \-\-output sec.asc \-\-export\-secret\-keys <FPR>
+.fi
+.TP
+.B Sign a key
+.nf
+gpg \-\-batch \-\-yes \-\-status\-fd 3 \-\-default\-key <SIGNER> \-\-quick\-sign\-key <TARGET>
+.fi
+.TP
+.B Delete secret or public key
+.nf
+gpg \-\-batch \-\-yes \-\-status\-fd 3 \-\-delete\-secret\-keys <FPR>
+gpg \-\-batch \-\-yes \-\-status\-fd 3 \-\-delete\-keys <FPR>
+.fi
+.TP
+.B Generate a revocation certificate
+.nf
+gpg \-\-yes \-\-status\-fd 3 \-\-command\-fd 0 \-\-output revoke.asc \-\-gen\-revoke <FPR>
+.fi
+.SH ENVIRONMENT
+.TP
+.B GNUPGHOME
+If set, overrides the default
+.I ~/.gnupg
+home directory used by all underlying
+.BR gpg (1)
+invocations.
+.TP
+.BR LC_ALL ", " LANG
+Controls UTF-8 character rendering and GNU gettext message catalog selection.
+.TP
+.B TERM
+Terminal type used by
+.B ncursesw
+for color capabilities and function-key escape sequences.
+.SH FILES
+.TP
+.I ~/.gnupg/pubring.kbx
+Default GnuPG public keybox database.
+.TP
+.I ~/.gnupg/trustdb.gpg
+GnuPG owner-trust database modified when setting key trust.
+.TP
+.I ~/.gnupg/openpgp-revocs.d/
+Directory where GnuPG stores default revocation certificates upon key creation.
+.SH EXIT STATUS
+.TP
+.B 0
+Clean program termination.
+.TP
+.B 1
+Invalid command-line option or runtime initialization failure.
+.SH AUTHOR
+Written by Anders Sikvall.
+.SH SEE ALSO
+.BR gpg (1),
+.BR gpg-agent (1),
+.BR gpgconf (1)

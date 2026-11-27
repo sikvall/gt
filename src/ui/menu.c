@@ -144,8 +144,9 @@ void ui_menu_init(void)
     ui_menu_t *help_menu = &s_menu_bar.menus[s_menu_bar.menu_count++];
     help_menu->title = "Help";
     help_menu->first_letter = 'H';
-    help_menu->width = 28;
+    help_menu->width = 30;
     menu_add_item(help_menu, "Keyboard Shortcuts", 'K', "F1/Ctrl+G", MENU_ACTION_HELP_SHORTCUTS);
+    menu_add_item(help_menu, "Key Management",     'M', NULL,        MENU_ACTION_HELP_KEY_MGMT);
     menu_add_item(help_menu, "GPG CLI Guide",      'G', NULL,        MENU_ACTION_HELP_CLI_GUIDE);
     menu_add_separator(help_menu);
     menu_add_item(help_menu, "About gt",           'A', NULL,        MENU_ACTION_HELP_ABOUT);

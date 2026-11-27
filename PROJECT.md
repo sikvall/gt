@@ -28,12 +28,15 @@ In addition to easing day-to-day operations, **a core objective of `gt` is educa
 >     - **S**ettings (`Alt+S`)
 >     - **H**elp (`Alt+H`)
 > - **UI Design & Color Scheme**:
->   - **Borland-Inspired Theme**: Classic Turbo Vision style aesthetics. Blue desktop background, white/cyan menu and status bars with black text, highlighted red/yellow hotkeys, and blue inverted selection bars.
+>   - **Borland-Inspired Theme**: Classic Turbo Vision style aesthetics. Blue desktop background, white/cyan menu and status bars with black text, highlighted red/yellow hotkeys, dark terminal command bar, and blue inverted selection bars.
 >   - **Top Menu Bar**: Displays application name and version (e.g., `gt 0.1.0 (unrel)`) on the left, followed by top-level menus.
+>   - **Live GPG Command Line Bar**: Dedicated row immediately above the status line (`LINES - 2`, prefixed with `GPG $`) displaying the latest executed `gpg` command line (or shell pipeline) in real time so users learn GPG CLI usage.
 >   - **Bottom Status Line**: Dedicated bottom row (`LINES - 1`) displaying the result/status of the last operation, alongside keyboard hints when space permits.
 >   - **Scalability & Geometry**:
 >     - Baseline full-featured terminal resolution is **80x24**.
 >     - Under 80x24, degraded mode activates: secondary panes and hints are hidden or collapsed to preserve core operability.
+> - **Documentation & Help Synchronization Rule**:
+>   - Always keep the nroff/groff manual page ([gt.1](file:///home/anders/gt/gt.1)) and the built-in Help System ([src/ui/help_view.c](file:///home/anders/gt/src/ui/help_view.c)) strictly in sync whenever features, menus, keybindings, or GPG operations are added or updated.
 > - **Coding Style & Structure**:
 >   - Keep source code modular with clear separation of concerns (CLI builder, parser, process runner, UI views, data models).
 >   - Every source file (`.c` and `.h`) must begin with a comprehensive **Doxygen file header block** (`@file`, `@brief`, `@author`, `@date`).
@@ -119,6 +122,7 @@ gt/
 ├── configure     # Portable POSIX GNU configure script
 ├── Makefile.in   # Template for Makefile generation
 ├── Makefile      # Generated or standalone build targets
+├── gt.1          # nroff/groff man(7) manual page (installed to mandir/man1)
 ├── .gitignore    # Build artifact and temporary file exclusions
 ├── CHANGELOG.md  # Keep a Changelog format tracking project history
 ├── PROJECT.md    # This file: specifications, developer notes, and roadmap
@@ -140,15 +144,23 @@ gt/
   - Top menu bar with application name, version, and unique first-letter menus (`File`, `Edit`, `Keys`, `Crypto`, `Settings`, `Help`).
   - Hotkey handling for `F9`, `F10`, `F12`, and Ctrl alternatives (`Ctrl+T`, `Ctrl+Q`, `Ctrl+G`), reserving `F11`.
   - Bottom status line displaying last operation result and layout scaling (80x24 baseline).
-- [ ] **Milestone 2: Modular GPG Subprocess & Parser Engine**
-  - Subprocess runner (`pipe`/`fork`/`execvp` with `--status-fd` and `--with-colons`).
-  - Command line string builder (for execution and UI display/teaching).
-  - Parser for `--with-colons` records (`pub`, `uid`, `sub`, `fpr`) and status lines (`NEWSIG`, `GOODSIG`, etc.).
-- [ ] **Milestone 3: Key Management UI & Command Preview**
-  - Key list view with scrolling, filtering/search, and selection.
-  - Key detail modal/dialog.
-  - Interactive "Show equivalent CLI command" view/modal.
-  - Import/export dialogs.
+- [x] **Milestone 2: Modular GPG Subprocess & Parser Engine**
+  - Subprocess runner (`pipe`/`fork`/`execvp` with `--status-fd` and non-blocking I/O).
+  - Canonical command line string builder for execution and educational preview.
+  - Parser for `--with-colons` machine-readable output (`pub`, `sec`, `uid`, `sub`, `fpr`).
+  - Strongly-typed key models (`gt_key_t`, `gt_uid_t`, `gt_subkey_t`, `gt_keyring_t`).
+- [x] **Milestone 3: Key Management System & File Dialog**
+  - Implemented all 7 core key management operations:
+    1. Keypair creation (`gt_ops_create_key`)
+    2. Key import (`gt_ops_import_key`)
+    3. Trust level assignment (`gt_ops_set_trust`)
+    4. Key export (`gt_ops_export_key`)
+    5. Key signing with local secret keys (`gt_ops_sign_key`)
+    6. Key deletion (`gt_ops_delete_key`)
+    7. Revocation certificate generation (`gt_ops_revoke_key`)
+  - Borland Turbo Vision modal File Dialog (`gt_file_dialog_show`) with directory browsing, fnmatch globbing, and filename entry.
+  - Interactive Keyring Table View (`gt_key_view_render`) with subkey inspector, educational command preview, and hotkeys.
+  - Comprehensive unit and integration test suite (`tests/test_main.c` / `make check`) running against isolated `GNUPGHOME`.
 - [ ] **Milestone 4: Embedded Notepad Editor & Crypto Operations**
   - Multi-line text buffer with cursor navigation and basic editing.
   - Encrypt/decrypt buffer actions with live CLI command preview.
@@ -160,5 +172,7 @@ gt/
 ## Current Status
 
 - **Version**: `0.1.0 (unrel)`
-- **Keybindings**: Updated to F9 (Menu), F10/F12 (Quit), F11 (Reserved), with Ctrl alternatives (`Ctrl+T`, `Ctrl+Q`, `Ctrl+G`).
-- **Build System**: GNU Configure + Make.
+- **Key Management**: Complete (Creation, Import, Trust, Export, Sign, Delete, Revoke).
+- **File Dialog**: Complete (Modal directory browser, glob filtering, path resolution).
+- **Test Suite**: 54 / 54 tests passing (100%).
+- **Next Logical Step**: Milestone 4 — Embedded Notepad editor with Encrypt / Decrypt workflows.

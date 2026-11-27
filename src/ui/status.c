@@ -1,9 +1,10 @@
 /**
  * @file status.c
- * @brief Implementation of the bottom status line.
+ * @brief Implementation of the educational GPG command bar and bottom status line.
  *
- * Formats and renders operation results, status banners, keyboard reminders,
- * and resolution status indicators according to screen scaling rules.
+ * Renders the latest executed GPG command on the row immediately above the
+ * status bar (LINES - 2) to teach the user GPG CLI invocations, alongside
+ * operation results, keyboard hints, and resolution indicators on (LINES - 1).
  *
  * @author Anders Sikvall
  * @date 2026-11-27
@@ -16,14 +17,19 @@
 #include <string.h>
 #include <curses.h>
 
-/* Internal status state */
+/* Internal status message state */
 static char s_status_buffer[UI_STATUS_MAX_LEN] = "Ready.";
 static ui_status_level_t s_status_level = UI_STATUS_INFO;
+
+/* Internal latest executed GPG command state */
+static char s_cmd_buffer[UI_CMD_MAX_LEN] = "(no gpg command run yet - open Keys menu or press Alt+K)";
 
 void ui_status_init(void)
 {
     snprintf(s_status_buffer, sizeof(s_status_buffer), "%s", "Ready.");
     s_status_level = UI_STATUS_INFO;
+    snprintf(s_cmd_buffer, sizeof(s_cmd_buffer), "%s",
+             "(no gpg command run yet - open Keys menu or press Alt+K)");
 }
 
 void ui_status_set(ui_status_level_t level, const char *fmt, ...)
@@ -45,12 +51,82 @@ const char *ui_status_get_message(void)
     return s_status_buffer;
 }
 
+void ui_status_set_command(const char *cmd)
+{
+    if (!cmd || cmd[0] == '\0') {
+        return;
+    }
+
+    /* Sanitize any embedded newlines into spaces so the single-line bar stays clean */
+    size_t i = 0;
+    for (; cmd[i] != '\0' && i + 1 < sizeof(s_cmd_buffer); i++) {
+        char c = cmd[i];
+        s_cmd_buffer[i] = (c == '\n' || c == '\r') ? ' ' : c;
+    }
+    s_cmd_buffer[i] = '\0';
+}
+
+const char *ui_status_get_command(void)
+{
+    return s_cmd_buffer;
+}
+
+/**
+ * @brief Render the dedicated educational GPG command line bar above the status line.
+ */
+static void render_command_bar(const ui_layout_t *layout)
+{
+    if (!layout->show_cmd_bar || layout->cmd_top < 0) {
+        return;
+    }
+
+    int y = layout->cmd_top;
+    const char *prefix = " GPG $ ";
+    int prefix_len = (int)strlen(prefix);
+
+    /* Fill command line bar background */
+    attron(COLOR_PAIR(UI_COLOR_PAIR_CMDBAR));
+    move(y, 0);
+    for (int x = 0; x < layout->cols; x++) {
+        addch(' ');
+    }
+
+    /* Render highlighted prompt prefix */
+    if (layout->cols > prefix_len + 2) {
+        move(y, 0);
+        attron(COLOR_PAIR(UI_COLOR_PAIR_CMDBAR_LBL) | A_BOLD);
+        addstr(prefix);
+        attroff(COLOR_PAIR(UI_COLOR_PAIR_CMDBAR_LBL) | A_BOLD);
+
+        /* Render latest executed command string, truncating cleanly with "..." if needed */
+        attron(COLOR_PAIR(UI_COLOR_PAIR_CMDBAR));
+        int avail = layout->cols - prefix_len - 1;
+        int cmd_len = (int)strlen(s_cmd_buffer);
+
+        if (avail > 0) {
+            if (cmd_len <= avail) {
+                addstr(s_cmd_buffer);
+            } else if (avail > 4) {
+                printw("%.*s...", avail - 3, s_cmd_buffer);
+            } else {
+                printw("%.*s", avail, s_cmd_buffer);
+            }
+        }
+    }
+
+    attroff(COLOR_PAIR(UI_COLOR_PAIR_CMDBAR));
+}
+
 void ui_status_render(const ui_layout_t *layout)
 {
     if (!layout || layout->lines <= 0 || layout->cols <= 0) {
         return;
     }
 
+    /* 1. Render the educational GPG command bar on the line above the status bar */
+    render_command_bar(layout);
+
+    /* 2. Render the bottom status line */
     int y = layout->status_top;
 
     /* Fill background bar with status color pair */
@@ -79,7 +155,7 @@ void ui_status_render(const ui_layout_t *layout)
     }
 
     /* Truncate status message if line length is small */
-    int max_msg_len = layout->cols - (layout->is_full_featured ? 42 : 16);
+    int max_msg_len = layout->cols - (layout->is_full_featured ? 42 : 18);
     if (max_msg_len < 10) {
         max_msg_len = layout->cols - 2;
     }

@@ -69,6 +69,7 @@ typedef enum {
 
     /* Help Menu Actions */
     MENU_ACTION_HELP_SHORTCUTS,
+    MENU_ACTION_HELP_KEY_MGMT,
     MENU_ACTION_HELP_CLI_GUIDE,
     MENU_ACTION_HELP_ABOUT
 } ui_menu_action_t;

@@ -2,8 +2,9 @@
  * @file layout.c
  * @brief Implementation of layout scaling and desktop background rendering.
  *
- * Handles terminal size updates, verifies the 80x24 baseline rule, and renders
- * the classic solid Borland blue desktop workspace.
+ * Handles terminal size updates, verifies the 80x24 baseline rule, allocates
+ * the dedicated row above the status bar for the educational GPG command line,
+ * and renders the classic solid Borland blue desktop workspace.
  *
  * @author Anders Sikvall
  * @date 2026-11-27
@@ -33,10 +34,30 @@ void ui_layout_update(ui_layout_t *layout)
     layout->status_height = 1;
     layout->status_top    = (layout->lines > 1) ? (layout->lines - 1) : 0;
 
-    layout->client_top    = 1;
-    layout->client_bottom = (layout->lines > 2) ? (layout->lines - 2) : 1;
-    layout->client_height = (layout->lines > 2) ? (layout->lines - 2) : 0;
-    layout->client_width  = layout->cols;
+    /*
+     * Allocate the line immediately above the status line (lines - 2) for
+     * displaying the latest executed GPG command line. Collapse it only when
+     * vertical screen space is severely constrained (< UI_CMDBAR_MIN_LINES).
+     */
+    if (layout->lines >= UI_CMDBAR_MIN_LINES) {
+        layout->show_cmd_bar = true;
+        layout->cmd_height   = 1;
+        layout->cmd_top      = layout->lines - 2;
+    } else {
+        layout->show_cmd_bar = false;
+        layout->cmd_height   = 0;
+        layout->cmd_top      = -1;
+    }
+
+    layout->client_top = 1;
+    if (layout->show_cmd_bar) {
+        layout->client_bottom = (layout->lines > 3) ? (layout->lines - 3) : 1;
+        layout->client_height = (layout->lines > 3) ? (layout->lines - 3) : 0;
+    } else {
+        layout->client_bottom = (layout->lines > 2) ? (layout->lines - 2) : 1;
+        layout->client_height = (layout->lines > 2) ? (layout->lines - 2) : 0;
+    }
+    layout->client_width = layout->cols;
 }
 
 void ui_desktop_render(const ui_layout_t *layout)

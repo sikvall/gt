@@ -61,7 +61,10 @@ make
 # Run verification smoke test
 make check
 
-# Install (optional)
+# Preview the manual page locally
+man ./gt.1
+
+# Install binary and gt(1) manpage (optional)
 sudo make install
 ```
 

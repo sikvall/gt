@@ -1,9 +1,12 @@
 /**
  * @file status.h
- * @brief Bottom status line management and operation result display.
+ * @brief Bottom status line and educational GPG command bar management.
  *
- * Maintains the application status message showing the result of the last
- * executed operation, status alerts, keyboard shortcuts, and resolution warnings.
+ * Maintains both:
+ * 1. The educational GPG command line bar on the row immediately above the
+ *    status line (LINES - 2), showing the latest executed GPG command.
+ * 2. The bottom status line (LINES - 1), showing the result of the last
+ *    operation, keyboard hints, and resolution warnings.
  *
  * @author Anders Sikvall
  * @date 2026-11-27
@@ -22,6 +25,12 @@
 #define UI_STATUS_MAX_LEN 256
 
 /**
+ * @def UI_CMD_MAX_LEN
+ * @brief Maximum character capacity for the latest executed GPG command buffer.
+ */
+#define UI_CMD_MAX_LEN 2048
+
+/**
  * @brief Severity level of the last operation result.
  */
 typedef enum {
@@ -32,7 +41,7 @@ typedef enum {
 } ui_status_level_t;
 
 /**
- * @brief Initialize the status subsystem with default ready state.
+ * @brief Initialize the status and command line subsystems with default state.
  */
 void ui_status_init(void);
 
@@ -55,10 +64,24 @@ void ui_status_set(ui_status_level_t level, const char *fmt, ...);
 const char *ui_status_get_message(void);
 
 /**
- * @brief Render the bottom status line across the terminal width.
+ * @brief Record the latest executed GPG command line for educational display.
  *
- * Displays the operation message on the left, and key hints and resolution
- * state on the right depending on available width.
+ * Displayed on the dedicated command bar immediately above the status line
+ * so the user learns how GPG operates on the command line.
+ *
+ * @param[in] cmd Null-terminated shell command string.
+ */
+void ui_status_set_command(const char *cmd);
+
+/**
+ * @brief Retrieve the latest executed GPG command line string.
+ *
+ * @return Null-terminated string containing the latest GPG command.
+ */
+const char *ui_status_get_command(void);
+
+/**
+ * @brief Render the GPG command line bar (LINES - 2) and bottom status line (LINES - 1).
  *
  * @param[in] layout Pointer to active layout dimensions.
  */
