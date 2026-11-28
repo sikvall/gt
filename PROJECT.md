@@ -73,10 +73,11 @@ In addition to easing day-to-day operations, **a core objective of `gt` is educa
    - Decrypt messages and files, showing signature verification status and signer identity.
 
 5. **Integrated Notepad Editor**:
-   - Built-in full-screen UTF-8 text editor with live Markdown & OpenPGP armor syntax highlighting.
-   - Text selection with mouse drag, double-click word, `Ctrl+Space` anchor mark, and `Shift+Arrows` navigation.
-   - Standard clipboard operations (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`), Unix Emacs line killing (`Ctrl+K`) and yank (`Ctrl+Y`), and line navigation (`Ctrl+A` / `Home`, `Ctrl+E` / `End`).
-   - Direct Message encryption/decryption/signing workflow acting directly on the editor buffer without file dialogues.
+   - Built-in full-screen UTF-8 text editor defaulting to plain text (`.txt`) with `Ctrl+L` toggle for live Markdown (`.md`) syntax highlighting and OpenPGP armor highlighting.
+   - Live horizontal column ruler and default 78-column word wrapping (`Ctrl+W` to configure column or disable).
+   - Text selection with `Ctrl+A` (Select All), mouse drag, double-click word, `Ctrl+Space` anchor mark, and `Shift+Arrows` navigation.
+   - Standard clipboard operations (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`/`Ctrl+Y`) with OS system clipboard sync (`wl-copy`, `xclip`/`xsel`, OSC 52), Unix Emacs line killing (`Ctrl+K`), line navigation (`Home`, `Ctrl+E` / `End`), and unsaved-changes confirmation (`Are you sure? [y/n]`).
+   - Direct Message encryption (supporting encrypting/replacing only the marked section), mixed plaintext/ciphertext decryption (preserving unencrypted text outside PGP blocks), and signing directly on the editor buffer.
 
 ---
 
@@ -188,12 +189,10 @@ The following prioritized improvements were identified from a full audit of the 
 - **Configurable `gpg` Binary Path**: Replace hardcoded `"gpg"` in `src/gpg/gpg_cmd.c` with a central `gt_gpg_get_binary()` setting backed by `Settings -> GPG Executable Path` and optional `$GT_GPG_BIN` override.
 - **Interactive Key Search & Keyserver Support (`Keys -> Search Keys...`)**: Currently `MENU_ACTION_KEYS_SEARCH` only opens the public keyring view. Add an in-view `/` live filter bar (matching Name, Email, Key ID, or Fingerprint) plus keyserver search/receive/send (`--search-keys`, `--recv-keys`, `--send-keys`).
 - **Command History Log & Script Export (`File -> Command Log`)**: Expand the single-command preview into a scrollable history ring buffer (e.g., last 50 executed `gpg` commands) with copy-to-clipboard and "Export as `.sh` script" support to strengthen the educational mission.
-- **System Clipboard Bridge**: Integrate OSC 52 terminal clipboard sequences and/or `wl-copy`/`xclip`/`xsel` fallback so `Ctrl+C` / `Ctrl+V` in the editor can seamlessly exchange ASCII-armored OpenPGP blocks with external email clients and browsers.
 
 ### 3. Editor & UX Enhancements (Medium Priority)
 - **Undo / Redo in Markdown Editor**: Add a lightweight edit history stack (`Ctrl+Z` / `Alt+U`) in `src/ui/editor.c` to safely revert accidental cuts, line kills, or edits.
-- **Unsaved Changes Prompt**: Prompt `[ Save ]` / `[ Discard ]` / `[ Cancel ]` before exiting (`F10`/`F12`/`Ctrl+Q`) or replacing a modified buffer (`Ctrl+N`, `Ctrl+O`).
-- **In-Editor Search (`Ctrl+F`) & Status Metrics**: Add incremental find in the editor and display live `Ln X, Col Y` plus selection byte/character count in the editor header bar.
+- **In-Editor Search (`Ctrl+F`) & Status Metrics**: Add incremental find in the editor and display selection byte/character count in the editor header bar.
 - **Keyring Health & Expiration Badges**: Highlight expired (`[EXP]`), revoked (`[REV]`), or soon-expiring (< 30 days) keys with distinct warning/error colors in `src/ui/key_view.c`.
 - **Secret Key Backup Export**: Support exporting secret keys (`--export-secret-keys`) from the Secret Keys view with an explicit security confirmation dialog.
 
@@ -209,7 +208,7 @@ The following prioritized improvements were identified from a full audit of the 
 
 - **Version**: `0.1.0 (unrel)`
 - **Key Management**: Complete (Creation, Import, Batch Trust, Batch Export, Sign, Batch Delete, Update Key Info, Revoke).
-- **Markdown Editor & Crypto**: Complete (Full-screen Markdown-aware editor with visual text selection, kill/yank, C-a/C-e, Message Encrypt (`Ctrl+R`)/Decrypt/Sign/Verify, File Encrypt/Decrypt/Sign/Verify with Format & Signing checkboxes).
+- **Markdown Editor & Crypto**: Complete (Full-screen `.txt`/`.md` editor with column ruler, 78-col wrap (`Ctrl+W`), `Ctrl+L` mode toggle, `Ctrl+A` Select All, OS clipboard sync, unsaved-changes guard, marked-section Encrypt (`Ctrl+R`), mixed plaintext/ciphertext Decrypt (`Ctrl+D`), Sign/Verify, and File Encrypt/Decrypt/Sign/Verify with Format & Signing checkboxes).
 - **File Dialog & UI**: Complete (UEI-tema default + 8 themes, UTF-8 display-column alignment, aligned dialog labels on ':', recessed fields, checkboxes, mouse clicks).
-- **Test Suite**: 186 / 186 unit & isolated-`GNUPGHOME` integration tests passing (100%).
+- **Test Suite**: 202 / 202 unit & isolated-`GNUPGHOME` integration tests passing (100%).
 - **Next Logical Step**: Security hardening (`--passphrase-fd`, safe zeroing), Settings dialogs + config persistence, and Milestone 5 packaging polish.

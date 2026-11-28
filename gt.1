@@ -153,7 +153,7 @@ Solarized Dark, Dracula, Militärradio, and Ambra CRT).
 .TP
 .BR Alt+H " \- " Help
 Keyboard Shortcuts, Key Management, Editor & Crypto, GPG CLI Guide, and About gt.
-.SH MARKDOWN EDITOR AND MESSAGE CRYPTOGRAPHY
+.SH TEXT / MARKDOWN EDITOR AND MESSAGE CRYPTOGRAPHY
 Pressing
 .BR Enter
 on the welcome screen,
@@ -162,10 +162,26 @@ on the welcome screen,
 or
 .B Ctrl+O
 .RB ( "File -> Open File..." )
-opens the full-screen UTF-8 Markdown-aware editor.
+opens the full-screen UTF-8 editor. New buffers default to plain text
+.RB ( .txt )
+with a top column ruler and automatic 78-column word wrapping
+.RB ( Ctrl+W
+to change column or disable). Press
+.B Ctrl+L
+to toggle live Markdown
+.RB ( .md )
+syntax highlighting (automatically enabled when opening
+.B .md
+files).
 .SS Markdown & OpenPGP Syntax Highlighting
-The editor highlights Markdown and OpenPGP constructs live as you type or
-decrypt documents:
+In Markdown mode
+.RB ( Ctrl+L ),
+the editor highlights Markdown and OpenPGP constructs live as you type or
+decrypt documents (OpenPGP armor banners are always highlighted in both
+.B .txt
+and
+.B .md
+modes):
 .IP \(bu 2
 ATX headings
 .RB ( # " through " ###### )
@@ -199,7 +215,10 @@ OpenPGP ASCII-armor banners
 .BR "\-\-\-\-\-BEGIN PGP SIGNED MESSAGE\-\-\-\-\-" ).
 .SS Editor Navigation, Marking, and Clipboard
 .TP
-.BR Ctrl+A " / " Home
+.B Ctrl+A
+Select all text in the active editor buffer.
+.TP
+.B Home
 Move cursor to the beginning of the current line.
 .TP
 .BR Ctrl+E " / " End

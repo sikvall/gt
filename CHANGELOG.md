@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Reassigned `Ctrl+A` in the editor to **Select All** (`gt_editor_select_all`), selecting the entire buffer while keeping `Home` for beginning-of-line navigation.
 - Changed the edit buffer default format to plain text (`.txt`) instead of `.md`; added `Ctrl+L` inside the editor to toggle between `.txt` and `.md` (with automatic `.md` detection when opening Markdown files).
 - Reassigned **Encrypt Message** shortcut from `Ctrl+E` to `Ctrl+R` across the menu, editor, Key Manager, and welcome screen to resolve the conflict with `Ctrl+E` (End-of-Line navigation in the editor) while preserving `Ctrl+C` as Copy.
 - Message menu operations (`Encrypt Message`, `Decrypt Message`, `Sign Message`) now bypass the file dialogue and operate directly on the active Markdown editor buffer. When the buffer is empty or unencrypted, `gt` activates the editor for typing rather than prompting with a file picker. File-based cryptography is cleanly isolated to the `File` menu.

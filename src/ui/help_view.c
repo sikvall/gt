@@ -121,10 +121,11 @@ static const char *const s_help_key_mgmt[] = {
 /* Topic 3: Markdown-Aware Editor & Message Menu Operations                  */
 /* ========================================================================= */
 static const char *const s_help_editor_crypto[] = {
-    "=== FULL-SCREEN MARKDOWN-AWARE EDITOR ===",
+    "=== FULL-SCREEN UTF-8 TEXT & MARKDOWN EDITOR ===",
     "",
     "  Press Enter on the welcome screen, Ctrl+N (New), or Ctrl+O (Open)",
-    "  to enter the full-screen UTF-8 Markdown-aware editor.",
+    "  to open the editor. Defaults to plain text (.txt) with a top column",
+    "  ruler and 78-column auto-wrap (Ctrl+W). Press Ctrl+L for Markdown.",
     "",
     "  Live Markdown & OpenPGP Syntax Highlighting:",
     "    # .. ######       : Headings highlighted in Chalk-White & Amber",
@@ -138,8 +139,9 @@ static const char *const s_help_editor_crypto[] = {
     "",
     "  Editing, Selection & Clipboard Keys:",
     "    Arrows / PgUp / PgDn              : UTF-8 safe cursor navigation",
-    "    Ctrl+A / Home                     : Move cursor to beginning of line",
+    "    Home                              : Move cursor to beginning of line",
     "    Ctrl+E / End                      : Move cursor to end of line",
+    "    Ctrl+A                            : Select all text in buffer",
     "    Ctrl+Space                        : Set selection mark / anchor",
     "    Shift+Arrows / Shift+Home / End   : Select text range",
     "    Mouse Drag / Double-Click         : Select text range or word",

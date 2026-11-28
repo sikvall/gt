@@ -258,6 +258,11 @@ void gt_editor_set_mark(void);
 void gt_editor_clear_mark(void);
 
 /**
+ * @brief Select all text in the active editor buffer (Ctrl+A).
+ */
+void gt_editor_select_all(void);
+
+/**
  * @brief Check whether an active text selection range exists in the editor.
  *
  * @return true if text is marked/selected, false otherwise.

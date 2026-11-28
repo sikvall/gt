@@ -1034,14 +1034,24 @@ static void test_markdown_editor(void)
     TEST_ASSERT(gt_editor_has_selection(), "Shift+Right (KEY_SRIGHT) extends selection");
     gt_editor_clear_mark();
 
-    /* Line navigation: Ctrl+E (End) and Ctrl+A (Home) */
-    gt_editor_handle_key(5); /* Ctrl+E */
-    gt_editor_handle_key(1); /* Ctrl+A */
+    /* Line navigation: Ctrl+E (End) and KEY_HOME (Home), plus Ctrl+A (Select All) */
+    gt_editor_handle_key(5);        /* Ctrl+E */
+    gt_editor_handle_key(KEY_HOME); /* Home */
+
+    gt_editor_set_text("LineOne\nLineTwo", 15);
+    gt_editor_handle_key(1); /* Ctrl+A: Select All */
+    size_t all_len = 0;
+    char *all_sel = gt_editor_get_selected_text(&all_len);
+    TEST_ASSERT(gt_editor_has_selection() && all_sel != NULL &&
+                all_len == 15 && strcmp(all_sel, "LineOne\nLineTwo") == 0,
+                "Ctrl+A (1) selects all text in the editor buffer");
+    free(all_sel);
+    gt_editor_clear_mark();
 
     /* Copy, Cut, Paste on selection */
     gt_editor_set_text("ABCDEF\n", 7);
-    gt_editor_handle_key(1); /* Home */
-    gt_editor_set_mark();    /* Mark at col 0 */
+    gt_editor_handle_key(KEY_HOME); /* Home */
+    gt_editor_set_mark();           /* Mark at col 0 */
     gt_editor_handle_key(KEY_RIGHT);
     gt_editor_handle_key(KEY_RIGHT);
     gt_editor_handle_key(KEY_RIGHT); /* cursor at col 3 (ABC selected) */
@@ -1054,8 +1064,8 @@ static void test_markdown_editor(void)
     free(pasted);
 
     /* Cut selection */
-    gt_editor_handle_key(1); /* Home */
-    gt_editor_set_mark();    /* Mark at 0 */
+    gt_editor_handle_key(KEY_HOME); /* Home */
+    gt_editor_set_mark();           /* Mark at 0 */
     gt_editor_handle_key(KEY_RIGHT);
     gt_editor_handle_key(KEY_RIGHT);
     gt_editor_handle_key(KEY_RIGHT); /* select 'ABC' */
@@ -1067,7 +1077,7 @@ static void test_markdown_editor(void)
 
     /* Unix Emacs Kill Line (Ctrl+K) & Yank (Ctrl+Y) */
     gt_editor_set_text("KillTarget\nSecondLine\n", 22);
-    gt_editor_handle_key(1); /* Home */
+    gt_editor_handle_key(KEY_HOME); /* Home */
     gt_editor_action_kill_line();
     char *killed = gt_editor_get_text(NULL);
     TEST_ASSERT(killed != NULL && strcmp(killed, "\nSecondLine\n") == 0,
@@ -1082,9 +1092,9 @@ static void test_markdown_editor(void)
 
     /* Ctrl+V (ASCII 22) performs identical paste/yank as Ctrl+Y (ASCII 25) */
     gt_editor_set_text("YankMe\nTail\n", 12);
-    gt_editor_handle_key(1);  /* Home */
-    gt_editor_handle_key(11); /* Ctrl+K kill */
-    gt_editor_handle_key(22); /* Ctrl+V paste/yank */
+    gt_editor_handle_key(KEY_HOME); /* Home */
+    gt_editor_handle_key(11);       /* Ctrl+K kill */
+    gt_editor_handle_key(22);       /* Ctrl+V paste/yank */
     char *ctrlv_res = gt_editor_get_text(NULL);
     TEST_ASSERT(ctrlv_res != NULL && strcmp(ctrlv_res, "YankMe\nTail\n") == 0,
                 "Ctrl+V (22) pastes/yanks killed text identically to Ctrl+Y (25)");
@@ -1138,7 +1148,7 @@ static void test_markdown_editor(void)
     /* Marked selection extraction & in-place replacement (used by Encrypt Selection) */
     gt_editor_set_text("Header\nSecret Part\nFooter\n", 26);
     gt_editor_handle_key(KEY_DOWN); /* line 1: "Secret Part" */
-    gt_editor_handle_key(1);        /* Home */
+    gt_editor_handle_key(KEY_HOME); /* Home */
     gt_editor_set_mark();
     gt_editor_handle_key(5);        /* End */
     size_t sel_len = 0;

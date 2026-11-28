@@ -1084,6 +1084,24 @@ void gt_editor_clear_mark(void)
     ui_status_set(UI_STATUS_INFO, "Mark cleared.");
 }
 
+void gt_editor_select_all(void)
+{
+    ensure_init();
+    s_ed.mark_row = 0;
+    s_ed.mark_col_byte = 0;
+    s_ed.cur_row = s_ed.line_count - 1;
+    s_ed.cur_col_byte = strlen(s_ed.lines[s_ed.cur_row]);
+    s_ed.mark_active = false;
+    s_ed.mouse_dragging = false;
+    s_ed.has_selection = (s_ed.cur_row > 0 || s_ed.cur_col_byte > 0);
+    if (s_ed.has_selection) {
+        ui_status_set(UI_STATUS_INFO, "Selected all text (%d line%s).",
+                      s_ed.line_count, s_ed.line_count == 1 ? "" : "s");
+    } else {
+        ui_status_set(UI_STATUS_INFO, "Buffer is empty.");
+    }
+}
+
 bool gt_editor_has_selection(void)
 {
     return s_ed.has_selection;
@@ -2102,9 +2120,13 @@ bool gt_editor_handle_key(int ch)
             gt_editor_action_yank();
             return true;
 
-        /* Beginning / End of Line: C-a and C-e same as Home / End */
-        case KEY_HOME:
+        /* Select All: Ctrl+A */
         case 1: /* Ctrl+A */
+            gt_editor_select_all();
+            return true;
+
+        /* Beginning / End of Line: Home / End (and Ctrl+E for End) */
+        case KEY_HOME:
             if (!s_ed.mark_active) s_ed.has_selection = false;
             s_ed.cur_col_byte = 0;
             return true;

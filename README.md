@@ -13,9 +13,9 @@ In addition to easing day-to-day operations, **a core objective of `gt` is educa
 - **Key Management**: List, inspect, generate, and manage trust levels for public and secret keys.
 - **Educational Command Preview**: View and copy the exact `gpg` command line executed behind the scenes.
 - **Easy Import & Export**: Import keys from files or keyservers and export public/private keys with a few keystrokes.
-- **Encryption, Decryption, Signing & Verification**: Multi-recipient public-key and symmetric passphrase encryption (`Ctrl+R`), buffer/file decryption (`Ctrl+D`), clearsign & detached signing (`Ctrl+B`), and inline/detached signature verification (`Ctrl+Y`). Encryption explicitly offers the choice to sign before encrypting (`Sign First` / `F3`).
-- **File Menu Operations**: Standalone file encryption, decryption, signing, and signature verification directly from the File menu (`Alt+F -> E/D/i/V`) without altering the active editor buffer.
-- **Markdown-Aware Full-Screen Editor**: Draft and read messages in a built-in UTF-8 editor (`Enter` / `Ctrl+N` / `Ctrl+O` / `Ctrl+S`) with live syntax highlighting for Markdown headings, fenced code blocks, inline code, bold/italic, blockquotes, lists, links, and OpenPGP armor blocks; visual text selection via mouse drag/double-click, `Ctrl+Space` anchor mark, and `Shift+Arrows`; standard clipboard shortcuts (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`), Unix Emacs line killing (`Ctrl+K`) and yank (`Ctrl+Y`), and line navigation (`Ctrl+A` / Home, `Ctrl+E` / End).
+- **Encryption, Decryption, Signing & Verification**: Multi-recipient public-key and symmetric passphrase encryption (`Ctrl+R`, encrypting only the marked selection if text is selected or the full buffer otherwise), mixed plaintext/ciphertext decryption (`Ctrl+D`, preserving all unencrypted text outside OpenPGP blocks), clearsign & detached signing (`Ctrl+B`), and inline/detached signature verification (`Ctrl+Y`). Encryption explicitly offers the choice to sign before encrypting (`Sign First` / `F3`).
+- **File Menu Operations**: Standalone file encryption (with interactive checkboxes for ASCII Armor `.asc` vs Binary `.gpg`, inline signing, and detached signature creation), decryption, signing, and signature verification directly from the File menu (`Alt+F -> E/D/i/V`) without altering the active editor buffer.
+- **Full-Screen UTF-8 Text & Markdown Editor**: Draft and read messages in a built-in editor (`Enter` / `Ctrl+N` / `Ctrl+O` / `Ctrl+S`) defaulting to plain text (`.txt`) with `Ctrl+L` to toggle live Markdown (`.md`) syntax highlighting; live column ruler with 78-column default word wrapping (`Ctrl+W` to configure or disable); visual text selection via `Ctrl+A` (Select All), mouse drag/double-click, `Ctrl+Space` anchor mark, and `Shift+Arrows`; OS system clipboard sync (`wl-copy`, `xclip`/`xsel`, OSC 52) on `Ctrl+C`/`Ctrl+X`/`Ctrl+K`; `Ctrl+V`/`Ctrl+Y` paste/yank; `Home` / `Ctrl+E` (End); and unsaved-changes confirmation prompts (`Are you sure? [y/n]`).
 - **Full UTF-8 Support**: Wide-character display-column alignment through `ncursesw` for international character sets (`å`, `ä`, `ö`, CJK).
 - **UEI-tema Color Palette**: High-contrast 256-color **UEI-tema** aesthetic by default (Navy, Sun-Yellow, Forest Green, Amber) with live switching across 8 themes (`Settings -> Color Preferences`) and full mouse click support.
 
@@ -28,10 +28,12 @@ In addition to easing day-to-day operations, **a core objective of `gt` is educa
 | **Fullscreen** | `F11` | *(Reserved)* | **Ignored** by `gt` (reserved for window managers) |
 | **Help Reference** | `F1` | `Ctrl+G` | View shortcuts and GPG commands |
 | **Direct Menus** | - | `Alt+<Letter>` | Direct menu jump (`Alt+F`, `Alt+M`, `Alt+K`, `Alt+S`, `Alt+H`) |
-| **Editor Home / End** | `Home` / `End` | `Ctrl+A` / `Ctrl+E` | Move cursor to beginning / end of line |
-| **Editor Mark & Select** | `Shift+Arrows` | `Ctrl+Space` + Move | Set anchor mark and extend selection range |
-| **Editor Copy / Cut / Paste** | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Mouse Drag / Click | Standard clipboard and visual selection |
-| **Editor Kill Line & Yank** | `Ctrl+K` / `Ctrl+Y` | - | Unix standard line kill and yank |
+| **Editor Home / End** | `Home` / `End` | `End` / `Ctrl+E` | Move cursor to beginning / end of line |
+| **Editor Select All / Mark** | `Ctrl+A` / `Shift+Arrows` | `Ctrl+Space` + Move | Select entire buffer, or set anchor mark and extend range |
+| **Editor Copy / Cut / Paste** | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Mouse Drag / Click | OS clipboard sync + visual selection |
+| **Editor Kill Line & Yank** | `Ctrl+K` / `Ctrl+Y` | - | Unix standard line kill and yank (same as `Ctrl+V`) |
+| **Editor Format & Wrap** | `Ctrl+L` / `Ctrl+W` | - | Toggle `.txt`/`.md` mode; configure 78-col wrap / off |
+| **Message Encrypt / Decrypt** | `Ctrl+R` / `Ctrl+D` | `Alt+M` -> `E` / `D` | Encrypt selection or buffer; decrypt preserving plain text |
 
 ## Building & Installation
 
