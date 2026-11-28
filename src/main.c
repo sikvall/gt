@@ -46,7 +46,7 @@ static void print_cli_help(const char *prog_name)
     printf("  F9  / Ctrl+T    Activate top menu bar\n");
     printf("  Alt+<Letter>    Open menu directly (Alt+F, M, K, S, H)\n");
     printf("  Ctrl+N / O / S  New / Open / Save Markdown or PGP message\n");
-    printf("  Ctrl+E / D      Encrypt / Decrypt message\n");
+    printf("  Ctrl+R / D      Encrypt / Decrypt message\n");
     printf("  Ctrl+B / Y      Sign / Verify message\n");
     printf("  F1  / Ctrl+G    Open built-in Help & GPG CLI Reference\n");
     printf("  F10 / F12       Quit application (also Ctrl+Q or Alt+X)\n");
@@ -85,7 +85,7 @@ static void draw_welcome_dialog(const ui_layout_t *layout)
     mvaddstr(box_y + 2, ver_x, ver_buf);
 
     const char *msg1 = "Enter / Ctrl+N: Open Markdown Editor  |  Ctrl+O: Open File";
-    const char *msg2 = "Ctrl+E: Encrypt | Ctrl+D: Decrypt | Ctrl+B: Sign | Ctrl+Y: Verify";
+    const char *msg2 = "Ctrl+R: Encrypt | Ctrl+D: Decrypt | Ctrl+B: Sign | Ctrl+Y: Verify";
     const char *msg3 = "Alt+K: Key Manager  |  Alt+S -> C: Color Themes";
     const char *msg4 = "Watch the 'GPG $' bar below to learn GPG commands!";
     const char *msg5 = "F9 / Ctrl+T: Menu  |  F1 / Ctrl+G: Help  |  F10 / F12: Quit";
@@ -392,7 +392,7 @@ int main(int argc, char *argv[])
             /* Allow quick global Ctrl shortcuts to jump from Key Manager to Editor/Crypto */
             if (ch == 14)      handle_menu_action(MENU_ACTION_FILE_NEW);
             else if (ch == 15) handle_menu_action(MENU_ACTION_FILE_OPEN);
-            else if (ch == 5)  handle_menu_action(MENU_ACTION_CRYPTO_ENCRYPT);
+            else if (ch == 18) handle_menu_action(MENU_ACTION_CRYPTO_ENCRYPT);
             else if (ch == 4)  handle_menu_action(MENU_ACTION_CRYPTO_DECRYPT);
             else               gt_key_view_handle_key(ch);
         } else if (gt_editor_is_open()) {
@@ -409,7 +409,7 @@ int main(int argc, char *argv[])
                 handle_menu_action(MENU_ACTION_FILE_OPEN);
             } else if (ch == 19) {
                 handle_menu_action(MENU_ACTION_FILE_SAVE);
-            } else if (ch == 5) {
+            } else if (ch == 18) {
                 handle_menu_action(MENU_ACTION_CRYPTO_ENCRYPT);
             } else if (ch == 4) {
                 handle_menu_action(MENU_ACTION_CRYPTO_DECRYPT);

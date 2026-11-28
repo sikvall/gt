@@ -107,7 +107,7 @@ void ui_menu_init(void)
     msg_menu->title = "Message";
     msg_menu->first_letter = 'M';
     msg_menu->width = 28;
-    menu_add_item(msg_menu, "Encrypt Message", 'E', "Ctrl+E", MENU_ACTION_MSG_ENCRYPT);
+    menu_add_item(msg_menu, "Encrypt Message", 'E', "Ctrl+R", MENU_ACTION_MSG_ENCRYPT);
     menu_add_item(msg_menu, "Decrypt Message", 'D', "Ctrl+D", MENU_ACTION_MSG_DECRYPT);
     menu_add_separator(msg_menu);
     menu_add_item(msg_menu, "Sign Message",    'S', "Ctrl+B", MENU_ACTION_MSG_SIGN);

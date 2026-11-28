@@ -15,7 +15,7 @@
 #define GT_UI_CRYPTO_VIEW_H
 
 /**
- * @brief Interactive Encrypt Message flow (Crypto -> Encrypt Message / Ctrl+E).
+ * @brief Interactive Encrypt Message flow (Message -> Encrypt Message / Ctrl+R).
  *
  * Encrypts the active Markdown editor buffer (or prompts to open a file if
  * empty) using either selected public-key recipients (-r) or symmetric

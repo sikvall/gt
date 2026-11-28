@@ -582,7 +582,7 @@ void gt_editor_action_new(void)
     gt_editor_init();
     s_ed.is_open = true;
     ui_status_set(UI_STATUS_INFO,
-                  "New Markdown message buffer opened. Type text or press Ctrl+E to Encrypt.");
+                  "New Markdown message buffer opened. Type text or press Ctrl+R to Encrypt.");
 }
 
 void gt_editor_action_open(void)
@@ -1464,7 +1464,7 @@ bool gt_editor_handle_key(int ch)
             gt_editor_set_mark();
             return true;
 
-        /* File & Edit Shortcuts */
+        /* File, Edit & Crypto Shortcuts */
         case 14: /* Ctrl+N */
             gt_editor_action_new();
             return true;
@@ -1473,6 +1473,15 @@ bool gt_editor_handle_key(int ch)
             return true;
         case 19: /* Ctrl+S */
             gt_editor_action_save();
+            return true;
+        case 18: /* Ctrl+R: Encrypt Message */
+            gt_crypto_action_encrypt();
+            return true;
+        case 4:  /* Ctrl+D: Decrypt Message */
+            gt_crypto_action_decrypt();
+            return true;
+        case 2:  /* Ctrl+B: Sign Message */
+            gt_crypto_action_sign();
             return true;
         case 24: /* Ctrl+X: Cut selection or current line */
             gt_editor_action_cut();
