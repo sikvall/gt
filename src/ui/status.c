@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <string.h>
+#include <time.h>
 #include <curses.h>
 
 /* Internal status message state */
@@ -25,12 +26,24 @@ static ui_status_level_t s_status_level = UI_STATUS_INFO;
 /* Internal latest executed GPG command state */
 static char s_cmd_buffer[UI_CMD_MAX_LEN] = "(no gpg command run yet - open Keys menu or press Alt+K)";
 
+/* Ring buffer of executed GPG commands for File -> Command Log */
+typedef struct {
+    char timestamp[16];
+    char cmd[UI_CMD_MAX_LEN];
+} ui_cmd_hist_entry_t;
+
+static ui_cmd_hist_entry_t s_cmd_hist[UI_CMD_HISTORY_MAX];
+static int s_cmd_hist_count = 0;
+static int s_cmd_hist_head  = 0; /* Index where next entry will be written */
+
 void ui_status_init(void)
 {
     snprintf(s_status_buffer, sizeof(s_status_buffer), "%s", "Ready.");
     s_status_level = UI_STATUS_INFO;
     snprintf(s_cmd_buffer, sizeof(s_cmd_buffer), "%s",
              "(no gpg command run yet - open Keys menu or press Alt+K)");
+    s_cmd_hist_count = 0;
+    s_cmd_hist_head  = 0;
 }
 
 void ui_status_set(ui_status_level_t level, const char *fmt, ...)
@@ -65,11 +78,50 @@ void ui_status_set_command(const char *cmd)
         s_cmd_buffer[i] = (c == '\n' || c == '\r') ? ' ' : c;
     }
     s_cmd_buffer[i] = '\0';
+
+    /* Append to command history ring buffer with HH:MM:SS timestamp */
+    ui_cmd_hist_entry_t *slot = &s_cmd_hist[s_cmd_hist_head];
+    time_t now = time(NULL);
+    struct tm *lt = localtime(&now);
+    if (lt) {
+        strftime(slot->timestamp, sizeof(slot->timestamp), "%H:%M:%S", lt);
+    } else {
+        snprintf(slot->timestamp, sizeof(slot->timestamp), "--:--:--");
+    }
+    snprintf(slot->cmd, sizeof(slot->cmd), "%s", s_cmd_buffer);
+
+    s_cmd_hist_head = (s_cmd_hist_head + 1) % UI_CMD_HISTORY_MAX;
+    if (s_cmd_hist_count < UI_CMD_HISTORY_MAX) {
+        s_cmd_hist_count++;
+    }
 }
 
 const char *ui_status_get_command(void)
 {
     return s_cmd_buffer;
+}
+
+int ui_status_get_cmd_history_count(void)
+{
+    return s_cmd_hist_count;
+}
+
+const char *ui_status_get_cmd_history_entry(int index, char *time_out, size_t time_cap)
+{
+    if (index < 0 || index >= s_cmd_hist_count) {
+        return NULL;
+    }
+    int pos = (s_cmd_hist_head - 1 - index + UI_CMD_HISTORY_MAX * 2) % UI_CMD_HISTORY_MAX;
+    if (time_out && time_cap > 0) {
+        snprintf(time_out, time_cap, "%s", s_cmd_hist[pos].timestamp);
+    }
+    return s_cmd_hist[pos].cmd;
+}
+
+void ui_status_clear_cmd_history(void)
+{
+    s_cmd_hist_count = 0;
+    s_cmd_hist_head  = 0;
 }
 
 /**

@@ -176,27 +176,16 @@ gt/
 
 ## Proposed Improvements & Future Backlog
 
-The following prioritized improvements were identified from a full audit of the codebase:
+The following remaining improvements are queued for future milestones:
 
-### 1. Security & Cryptographic Hardening (High Priority)
-- **Passphrases via `--passphrase-fd` instead of `argv`**: Update `src/gpg/gpg_cmd.c` and `src/gpg/gpg_runner.c` to deliver passphrases over a dedicated pipe (`--passphrase-fd 4`) rather than `--passphrase <value>` so secrets never appear in `/proc/<pid>/cmdline` or `ps` output.
-- **Compiler-safe memory wiping**: Replace plain `memset()` on sensitive passphrase/plaintext buffers (`src/ui/crypto_view.c`, `src/ui/key_view.c`, `src/gpg/gpg_ops.c`) with `explicit_bzero()` (or a portable `volatile` wipe helper) so `-O2` dead-store elimination cannot strip zeroing.
-- **Core-dump protection**: Call `prctl(PR_SET_DUMPABLE, 0)` on Linux at startup so decrypted messages and passphrases cannot leak into core dump files on crash.
-- **Key generation passphrase wiring**: In `gt_cmd_build_gen_key()` (`src/gpg/gpg_cmd.c`), emit `Passphrase:` in the batch parameter block when a non-empty passphrase is supplied (rather than only omitting `%no-protection`).
-
-### 2. Core Feature Completion (High Priority)
-- **Settings Dialogs & Persistent Configuration (`Alt+S`)**: Implement modal dialogs for `GPG Executable Path`, `Keyserver Config`, and `Display Options` (currently status stubs in `src/main.c`) and persist all settings—including selected color theme—in `$XDG_CONFIG_HOME/gt/gt.conf` (`~/.config/gt/gt.conf`).
-- **Configurable `gpg` Binary Path**: Replace hardcoded `"gpg"` in `src/gpg/gpg_cmd.c` with a central `gt_gpg_get_binary()` setting backed by `Settings -> GPG Executable Path` and optional `$GT_GPG_BIN` override.
+### 1. Core Feature Completion
 - **Interactive Key Search & Keyserver Support (`Keys -> Search Keys...`)**: Currently `MENU_ACTION_KEYS_SEARCH` only opens the public keyring view. Add an in-view `/` live filter bar (matching Name, Email, Key ID, or Fingerprint) plus keyserver search/receive/send (`--search-keys`, `--recv-keys`, `--send-keys`).
-- **Command History Log & Script Export (`File -> Command Log`)**: Expand the single-command preview into a scrollable history ring buffer (e.g., last 50 executed `gpg` commands) with copy-to-clipboard and "Export as `.sh` script" support to strengthen the educational mission.
+- **Command History Script Export**: Allow exporting entries from the GPG Command History Log as a runnable `.sh` script.
 
-### 3. Editor & UX Enhancements (Medium Priority)
-- **Undo / Redo in Markdown Editor**: Add a lightweight edit history stack (`Ctrl+Z` / `Alt+U`) in `src/ui/editor.c` to safely revert accidental cuts, line kills, or edits.
+### 2. Editor & UX Enhancements
 - **In-Editor Search (`Ctrl+F`) & Status Metrics**: Add incremental find in the editor and display selection byte/character count in the editor header bar.
-- **Keyring Health & Expiration Badges**: Highlight expired (`[EXP]`), revoked (`[REV]`), or soon-expiring (< 30 days) keys with distinct warning/error colors in `src/ui/key_view.c`.
-- **Secret Key Backup Export**: Support exporting secret keys (`--export-secret-keys`) from the Secret Keys view with an explicit security confirmation dialog.
 
-### 4. Reliability, i18n & Developer Tooling (Medium Priority)
+### 3. Reliability, i18n & Developer Tooling
 - **Subprocess Timeout & Cancellation**: Add a configurable timeout and `Esc` interrupt handling inside `gpg_runner.c`'s `poll()` loop so a stalled `gpg-agent` or unreachable keyserver cannot hang the TUI.
 - **Complete GNU `gettext` Localization (`po/`)**: Wrap remaining UI strings in `_("...")`, add `make update-po` / `xgettext` targets to `Makefile.in`, generate `po/gt.pot`, and add initial translations (e.g., `po/sv.po` for Swedish).
 - **Sanitizer & Static Analysis Targets**: Add `make check-asan` (`-fsanitize=address,undefined`) and optional `cppcheck` / `clang-tidy` targets to `Makefile.in` for continuous memory-safety verification.
@@ -207,8 +196,8 @@ The following prioritized improvements were identified from a full audit of the 
 ## Current Status
 
 - **Version**: `0.1.0 (unrel)`
-- **Key Management**: Complete (Creation, Import, Batch Trust, Batch Export, Sign, Batch Delete, Update Key Info, Revoke).
-- **Markdown Editor & Crypto**: Complete (Full-screen `.txt`/`.md` editor with column ruler, 78-col wrap (`Ctrl+W`), `Ctrl+L` mode toggle, `Ctrl+A` Select All, OS clipboard sync, unsaved-changes guard, marked-section Encrypt (`Ctrl+R`), mixed plaintext/ciphertext Decrypt (`Ctrl+D`), Sign/Verify, and File Encrypt/Decrypt/Sign/Verify with Format & Signing checkboxes).
-- **File Dialog & UI**: Complete (UEI-tema default + 8 themes, UTF-8 display-column alignment, aligned dialog labels on ':', recessed fields, checkboxes, mouse clicks).
-- **Test Suite**: 202 / 202 unit & isolated-`GNUPGHOME` integration tests passing (100%).
-- **Next Logical Step**: Security hardening (`--passphrase-fd`, safe zeroing), Settings dialogs + config persistence, and Milestone 5 packaging polish.
+- **Key Management**: Complete (Creation, Import, Binary/Armored Public & Secret Key Backup Export, Revocation Cert Export, Keyring Health Badges `[OK]`/`[<30d]`/`[EXP]`/`[REV]`, Batch Trust, Sign, Batch Delete, Update Key Info).
+- **Markdown Editor & Crypto**: Complete (Full-screen `.txt`/`.md` editor with column ruler, 78-col wrap (`Ctrl+W`), `Ctrl+L` mode toggle, `Ctrl+A` Select All, Undo/Redo (`Ctrl+Z`/`Ctrl+^`), OS clipboard sync, unsaved-changes guard, marked-section Encrypt (`Ctrl+R`), mixed plaintext/ciphertext Decrypt (`Ctrl+D`), Sign/Verify, and File Encrypt/Decrypt/Sign/Verify with Format & Signing checkboxes).
+- **Settings, Security & History**: Complete (Persistent `~/.config/gt/settings` key=value store with configurable `gpg` path, `--passphrase-fd 4` pipe delivery, `gt_secure_zero()`, `prctl(PR_SET_DUMPABLE, 0)`, and 50-entry scrollable GPG Command History Log).
+- **Test Suite**: 218 / 218 unit & isolated-`GNUPGHOME` integration tests passing (100%).
+- **Next Logical Step**: Milestone 5 — Keyserver search/sync, GNU `gettext` translations, and Linux distribution packaging.

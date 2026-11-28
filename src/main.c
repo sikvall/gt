@@ -14,6 +14,8 @@
 
 #include "version.h"
 #include "i18n.h"
+#include "config.h"
+#include "gpg/gpg_cmd.h"
 #include "gpg/gpg_runner.h"
 #include "ui/colors.h"
 #include "ui/layout.h"
@@ -22,6 +24,7 @@
 #include "ui/key_view.h"
 #include "ui/editor.h"
 #include "ui/crypto_view.h"
+#include "ui/settings_view.h"
 #include "ui/help_view.h"
 
 #include <locale.h>
@@ -30,6 +33,9 @@
 #include <string.h>
 #include <termios.h>
 #include <unistd.h>
+#ifdef __linux__
+#include <sys/prctl.h>
+#endif
 #include <curses.h>
 
 /**
@@ -183,6 +189,18 @@ static bool handle_menu_action(ui_menu_action_t action)
             }
             gt_key_view_action_export();
             break;
+        case MENU_ACTION_KEYS_EXPORT_SEC:
+            gt_editor_close();
+            gt_key_view_open(true);
+            gt_key_view_action_export_secret();
+            break;
+        case MENU_ACTION_KEYS_REVOKE:
+            gt_editor_close();
+            if (!gt_key_view_is_open()) {
+                gt_key_view_open(true);
+            }
+            gt_key_view_action_revoke();
+            break;
         case MENU_ACTION_KEYS_UPDATE:
             gt_editor_close();
             if (!gt_key_view_is_open()) {
@@ -217,16 +235,21 @@ static bool handle_menu_action(ui_menu_action_t action)
             break;
 
         case MENU_ACTION_SETTINGS_GPG_PATH:
-            ui_status_set(UI_STATUS_INFO, "Settings: GPG executable path config.");
+            gt_settings_show(0);
             break;
         case MENU_ACTION_SETTINGS_KEYSERVER:
-            ui_status_set(UI_STATUS_INFO, "Settings: Keyserver configuration.");
+            gt_settings_show(1);
             break;
         case MENU_ACTION_SETTINGS_DISPLAY:
-            ui_status_set(UI_STATUS_INFO, "Settings: Display and UI preferences.");
+            gt_settings_show(3);
             break;
         case MENU_ACTION_SETTINGS_COLORS:
             ui_colors_show_selector();
+            {
+                gt_config_t *cfg = gt_config_get();
+                cfg->theme = (int)ui_colors_get_theme();
+                gt_config_save();
+            }
             ui_status_set(UI_STATUS_SUCCESS, "Theme active: %s",
                           ui_colors_get_theme_name(ui_colors_get_theme()));
             break;
@@ -257,6 +280,11 @@ static bool handle_menu_action(ui_menu_action_t action)
 
 int main(int argc, char *argv[])
 {
+#ifdef __linux__
+    /* Security hardening: prevent core dumps containing passphrases/plaintext */
+    (void)prctl(PR_SET_DUMPABLE, 0);
+#endif
+
     /* 1. Ensure wide-character / UTF-8 locale and i18n support */
     i18n_init();
 
@@ -309,11 +337,18 @@ int main(int argc, char *argv[])
     /* Low ESC delay for responsive Alt+<Key> hotkeys without 1-second lag */
     set_escdelay(25);
 
-    /* 4. Initialize UI subsystems, Markdown editor, and live GPG command observer */
+    /* 4. Load persisted settings & initialize UI subsystems */
+    gt_config_load();
+    const gt_config_t *cfg = gt_config_get();
+    gt_gpg_set_binary(cfg->gpg_path);
+
     ui_colors_init();
+    ui_colors_apply_theme((ui_theme_id_t)cfg->theme);
     ui_status_init();
     ui_menu_init();
     gt_editor_init();
+    gt_editor_set_wrap_col(cfg->wrap_col);
+    gt_editor_set_markdown_mode(cfg->markdown_default);
     gt_gpg_set_cmd_hook(ui_status_set_command);
 
     ui_layout_t layout;

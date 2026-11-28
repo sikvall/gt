@@ -13,12 +13,14 @@
  */
 
 #include "ui/key_view.h"
+#include "config.h"
 #include "ui/colors.h"
 #include "ui/status.h"
 #include "ui/file_dialog.h"
 #include "ui/utf8_util.h"
 #include "model/key.h"
 #include "gpg/gpg_ops.h"
+#include "gpg/gpg_runner.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -28,6 +30,33 @@
 #include <curses.h>
 
 #define MAX_SELECTED_BATCH 64
+
+gt_key_health_t gt_key_assess_health(const gt_key_t *key, time_t now)
+{
+    if (!key) return GT_KEY_HEALTH_OK;
+    if (key->validity == GT_TRUST_REVOKED || key->ownertrust == GT_TRUST_REVOKED) {
+        return GT_KEY_HEALTH_REVOKED;
+    }
+    if (key->validity == GT_TRUST_EXPIRED ||
+        (key->expires_time > 0 && key->expires_time <= now)) {
+        return GT_KEY_HEALTH_EXPIRED;
+    }
+    if (key->expires_time > now && (key->expires_time - now) <= (30L * 86400L)) {
+        return GT_KEY_HEALTH_EXPIRING_SOON;
+    }
+    return GT_KEY_HEALTH_OK;
+}
+
+const char *gt_key_health_badge(gt_key_health_t health)
+{
+    switch (health) {
+        case GT_KEY_HEALTH_REVOKED:       return "[REV]";
+        case GT_KEY_HEALTH_EXPIRED:       return "[EXP]";
+        case GT_KEY_HEALTH_EXPIRING_SOON: return "[<30d]";
+        case GT_KEY_HEALTH_OK:
+        default:                          return "[OK]";
+    }
+}
 #define EXPIRE_PRESET_COUNT 8
 #define EXPIRE_PRESET_CUSTOM 7
 
@@ -474,6 +503,8 @@ void gt_key_view_render(const ui_layout_t *layout)
     s_visible_rows = list_visible_rows;
     clamp_scroll();
 
+    time_t now_ts = time(NULL);
+
     /* Render key list rows */
     for (int i = 0; i < list_visible_rows; i++) {
         int key_idx = s_scroll_offset + i;
@@ -482,6 +513,7 @@ void gt_key_view_render(const ui_layout_t *layout)
         if (key_idx < s_keyring.count) {
             gt_key_t *k = get_key_at(key_idx);
             bool is_cur = (key_idx == s_selected_idx);
+            gt_key_health_t health = gt_key_assess_health(k, now_ts);
             attr_t pair_attr = COLOR_PAIR(UI_COLOR_PAIR_WINDOW);
 
             if (is_cur && k->is_selected) {
@@ -490,6 +522,10 @@ void gt_key_view_render(const ui_layout_t *layout)
                 pair_attr = COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD;
             } else if (k->is_selected) {
                 pair_attr = COLOR_PAIR(UI_COLOR_PAIR_KEY_TAGGED) | A_BOLD;
+            } else if (health == GT_KEY_HEALTH_REVOKED || health == GT_KEY_HEALTH_EXPIRED) {
+                pair_attr = COLOR_PAIR(UI_COLOR_PAIR_STATUS_WARN) | A_BOLD;
+            } else if (health == GT_KEY_HEALTH_EXPIRING_SOON) {
+                pair_attr = COLOR_PAIR(UI_COLOR_PAIR_BORDER_ACTIVE) | A_BOLD;
             }
 
             attrset(pair_attr);
@@ -503,15 +539,18 @@ void gt_key_view_render(const ui_layout_t *layout)
             const char *uid_text = (k->uids && k->uids->uid_string[0]) ? k->uids->uid_string : "<No User ID>";
             const char *type_tag = (k->key_type == GT_KEY_TYPE_SECRET) ? "sec" : "pub";
             const char *sel_tag  = k->is_selected ? "[*]" : "[ ]";
+            const char *badge    = gt_key_health_badge(health);
 
+            int adj_uid_w = (uid_w > 12) ? (uid_w - 7) : uid_w;
             char uid_col[256];
-            gt_utf8_format_col(uid_text, uid_w, true, uid_col, sizeof(uid_col));
+            gt_utf8_format_col(uid_text, adj_uid_w, true, uid_col, sizeof(uid_col));
 
-            printw("%-3s %-4s %-16s %s %-10s %-10s %-8s",
+            printw("%-3s %-4s %-16s %s %-6s %-10s %-10s %-8s",
                    sel_tag,
                    type_tag,
                    k->key_id[0] ? k->key_id : "N/A",
                    uid_col,
+                   badge,
                    created_str,
                    expires_str,
                    gt_trust_to_string(k->ownertrust));
@@ -532,9 +571,11 @@ void gt_key_view_render(const ui_layout_t *layout)
         for (const gt_uid_t *u = sel_key->uids; u; u = u->next) uid_cnt++;
         int sub_cnt = 0;
         for (const gt_subkey_t *s = sel_key->subkeys; s; s = s->next) sub_cnt++;
+        gt_key_health_t sel_health = gt_key_assess_health(sel_key, now_ts);
 
-        mvprintw(detail_y, 2, "Fingerprint: %s  (UIDs: %d)",
-                 sel_key->fingerprint[0] ? sel_key->fingerprint : "N/A", uid_cnt);
+        mvprintw(detail_y, 2, "Fingerprint: %s  (UIDs: %d)  Health: %s",
+                 sel_key->fingerprint[0] ? sel_key->fingerprint : "N/A",
+                 uid_cnt, gt_key_health_badge(sel_health));
         mvprintw(detail_y + 1, 2, "Algorithm: %s (%d bits) | Capabilities: [%s%s%s%s]",
                  sel_key->algo_name, sel_key->key_length,
                  sel_key->can_encrypt ? "E" : "",
@@ -964,6 +1005,94 @@ void gt_key_view_action_import(void)
     free(path);
 }
 
+/**
+ * @brief Prompt the user to choose ASCII Armor (.asc) or Binary (.gpg) export format.
+ */
+static bool prompt_export_format_modal(const char *title, bool *out_armor)
+{
+    bool armor = gt_config_get()->default_armor;
+    if (!stdscr) {
+        if (out_armor) *out_armor = armor;
+        return true;
+    }
+
+    int win_w = (COLS > 66) ? 64 : (COLS - 2);
+    int win_h = 9;
+    int win_x = (COLS - win_w) / 2;
+    int win_y = (LINES - win_h) / 2;
+    int colon_x = win_x + 12;
+    int field_x = colon_x + 2;
+    int field_w = win_w - (field_x - win_x) - 3;
+    int cb1_w = (field_w - 2) / 2;
+    int cb2_x = field_x + cb1_w + 2;
+    int cb2_w = field_w - cb1_w - 2;
+
+    int focus = 0; /* 0 = Armor, 1 = Binary, 2 = OK, 3 = Cancel */
+    bool confirmed = false;
+
+    curs_set(0);
+    while (1) {
+        ui_draw_framed_box(win_y, win_x, win_h, win_w, title, true);
+
+        ui_draw_field_label(win_y + 3, colon_x, "Format");
+        ui_draw_checkbox(win_y + 3, field_x, cb1_w, "ASCII Armor (.asc)", armor, focus == 0);
+        ui_draw_checkbox(win_y + 3, cb2_x, cb2_w, "Binary (.gpg)", !armor, focus == 1);
+
+        int btn_y = win_y + win_h - 2;
+        int ok_x = 0, ca_x = 0;
+        ui_draw_ok_cancel_buttons(btn_y, win_x, win_w, NULL, NULL,
+                                  (focus == 2) ? 0 : ((focus == 3) ? 1 : -1),
+                                  &ok_x, &ca_x);
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_DEFAULT));
+        refresh();
+
+        int ch = getch();
+        if (ch == 27) break;
+        if (ch == '\t') { focus = (focus + 1) % 4; continue; }
+        if (ch == KEY_BTAB) { focus = (focus + 3) % 4; continue; }
+        if (ch == KEY_MOUSE) {
+            MEVENT mev;
+            if (getmouse(&mev) == OK &&
+                (mev.bstate & (BUTTON1_CLICKED | BUTTON1_PRESSED | BUTTON1_DOUBLE_CLICKED))) {
+                if (mev.y == win_y + 3) {
+                    if (mev.x >= field_x && mev.x < field_x + cb1_w) { focus = 0; armor = !armor; }
+                    else if (mev.x >= cb2_x && mev.x < cb2_x + cb2_w) { focus = 1; armor = !armor; }
+                } else if (mev.y == btn_y) {
+                    if (mev.x >= ok_x && mev.x < ok_x + 12) { confirmed = true; break; }
+                    if (mev.x >= ca_x && mev.x < ca_x + 12) break;
+                }
+            }
+            continue;
+        }
+
+        if (focus == 0) {
+            if (ch == ' ') armor = !armor;
+            else if (ch == KEY_RIGHT) focus = 1;
+            else if (ch == KEY_DOWN || ch == '\n' || ch == '\r' || ch == KEY_ENTER) focus = 2;
+        } else if (focus == 1) {
+            if (ch == ' ') armor = !armor;
+            else if (ch == KEY_LEFT) focus = 0;
+            else if (ch == KEY_DOWN || ch == '\n' || ch == '\r' || ch == KEY_ENTER) focus = 2;
+        } else if (focus == 2) {
+            if (ch == KEY_LEFT || ch == KEY_UP) focus = 0;
+            else if (ch == KEY_RIGHT) focus = 3;
+            else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER || ch == ' ') {
+                confirmed = true;
+                break;
+            }
+        } else if (focus == 3) {
+            if (ch == KEY_LEFT) focus = 2;
+            else if (ch == KEY_UP) focus = 1;
+            else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER || ch == ' ') break;
+        }
+    }
+
+    if (confirmed && out_armor) {
+        *out_armor = armor;
+    }
+    return confirmed;
+}
+
 void gt_key_view_action_export(void)
 {
     gt_key_t *targets[MAX_SELECTED_BATCH];
@@ -975,18 +1104,29 @@ void gt_key_view_action_export(void)
         return;
     }
 
+    if (s_secret_only) {
+        gt_key_view_action_export_secret();
+        return;
+    }
+
+    bool armor = true;
+    if (!prompt_export_format_modal(" Export Public Key Format ", &armor)) {
+        ui_status_set(UI_STATUS_INFO, "Key export cancelled.");
+        return;
+    }
+
+    const char *ext = armor ? ".asc" : ".gpg";
     char default_filename[128];
     char dlg_title[80];
     if (count == 1) {
-        snprintf(default_filename, sizeof(default_filename), "%s.asc",
-                 targets[0]->key_id[0] ? targets[0]->key_id : "key");
-        snprintf(dlg_title, sizeof(dlg_title), "Export %s Key",
-                 s_secret_only ? "Secret" : "Public");
+        snprintf(default_filename, sizeof(default_filename), "%s%s",
+                 targets[0]->key_id[0] ? targets[0]->key_id : "key", ext);
+        snprintf(dlg_title, sizeof(dlg_title), "Export Public Key (%s)",
+                 armor ? "ASCII Armor" : "Binary");
     } else {
-        snprintf(default_filename, sizeof(default_filename), "%s",
-                 s_secret_only ? "selected-secret-keys.asc" : "selected-keys.asc");
-        snprintf(dlg_title, sizeof(dlg_title), "Export %d Selected %s Keys",
-                 count, s_secret_only ? "Secret" : "Public");
+        snprintf(default_filename, sizeof(default_filename), "selected-keys%s", ext);
+        snprintf(dlg_title, sizeof(dlg_title), "Export %d Selected Public Keys (%s)",
+                 count, armor ? "ASCII Armor" : "Binary");
     }
 
     /* Show all files ("*") when browsing destination directory */
@@ -1002,14 +1142,172 @@ void gt_key_view_action_export(void)
     }
 
     char err_buf[512] = {0};
-    bool ok = gt_ops_export_keys(fprs, count, s_secret_only, true, path,
+    bool ok = gt_ops_export_keys(fprs, count, false, armor, path,
                                  s_last_cmd, sizeof(s_last_cmd),
                                  err_buf, sizeof(err_buf));
     if (ok) {
-        ui_status_set(UI_STATUS_SUCCESS, "Exported %d %s key(s) to %s",
-                      count, s_secret_only ? "secret" : "public", path);
+        ui_status_set(UI_STATUS_SUCCESS, "Exported %d public key(s) (%s) to %s",
+                      count, armor ? "armored" : "binary", path);
     } else {
         ui_status_set(UI_STATUS_ERROR, "Key export failed: %.*s", 60, err_buf);
+    }
+
+    free(path);
+}
+
+void gt_key_view_action_export_secret(void)
+{
+    gt_key_t *targets[MAX_SELECTED_BATCH];
+    bool from_marks = false;
+    int count = collect_target_keys(targets, MAX_SELECTED_BATCH, &from_marks);
+
+    if (count == 0) {
+        ui_status_set(UI_STATUS_WARN, "No secret key(s) available for backup export.");
+        return;
+    }
+
+    bool armor = gt_config_get()->default_armor;
+    char passphrase[128] = {0};
+    bool confirmed = false;
+
+    int win_w = (COLS > 70) ? 68 : (COLS - 2);
+    int win_h = 13;
+    int win_x = (COLS - win_w) / 2;
+    int win_y = (LINES - win_h) / 2;
+    int colon_x = win_x + 14;
+    int field_x = colon_x + 2;
+    int field_w = win_w - (field_x - win_x) - 3;
+    int cb1_w = (field_w - 2) / 2;
+    int cb2_x = field_x + cb1_w + 2;
+    int cb2_w = field_w - cb1_w - 2;
+
+    /* Focus: 0 = Armor, 1 = Binary, 2 = Passphrase, 3 = OK, 4 = Cancel */
+    int focus = 0;
+
+    curs_set(0);
+    while (1) {
+        ui_draw_framed_box(win_y, win_x, win_h, win_w,
+                           " Export Secret Key Backup (--export-secret-keys) ", true);
+
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_STATUS_WARN) | A_BOLD);
+        mvaddstr(win_y + 2, win_x + 3,
+                 "WARNING: Secret keys grant full cryptographic identity!");
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
+        mvprintw(win_y + 3, win_x + 3,
+                 "Exporting %d secret key(s) for offline backup. Store securely.", count);
+
+        ui_draw_field_label(win_y + 5, colon_x, "Format");
+        ui_draw_checkbox(win_y + 5, field_x, cb1_w, "ASCII Armor (.asc)", armor, focus == 0);
+        ui_draw_checkbox(win_y + 5, cb2_x, cb2_w, "Binary (.gpg)", !armor, focus == 1);
+
+        ui_draw_field_label(win_y + 7, colon_x, "Passphrase");
+        ui_draw_text_field(win_y + 7, field_x, field_w, passphrase, focus == 2, true);
+
+        int btn_y = win_y + win_h - 2;
+        int ok_x = 0, ca_x = 0;
+        ui_draw_ok_cancel_buttons(btn_y, win_x, win_w, NULL, NULL,
+                                  (focus == 3) ? 0 : ((focus == 4) ? 1 : -1),
+                                  &ok_x, &ca_x);
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_DEFAULT));
+        refresh();
+
+        int ch = getch();
+        if (ch == 27) break;
+        if (ch == '\t') { focus = (focus + 1) % 5; continue; }
+        if (ch == KEY_BTAB) { focus = (focus + 4) % 5; continue; }
+        if (ch == KEY_MOUSE) {
+            MEVENT mev;
+            if (getmouse(&mev) == OK &&
+                (mev.bstate & (BUTTON1_CLICKED | BUTTON1_PRESSED | BUTTON1_DOUBLE_CLICKED))) {
+                if (mev.y == win_y + 5) {
+                    if (mev.x >= field_x && mev.x < field_x + cb1_w) { focus = 0; armor = !armor; }
+                    else if (mev.x >= cb2_x && mev.x < cb2_x + cb2_w) { focus = 1; armor = !armor; }
+                } else if (mev.y == win_y + 7) {
+                    focus = 2;
+                } else if (mev.y == btn_y) {
+                    if (mev.x >= ok_x && mev.x < ok_x + 12) { confirmed = true; break; }
+                    if (mev.x >= ca_x && mev.x < ca_x + 12) break;
+                }
+            }
+            continue;
+        }
+
+        if (focus == 0) {
+            if (ch == ' ') armor = !armor;
+            else if (ch == KEY_RIGHT) focus = 1;
+            else if (ch == KEY_DOWN || ch == '\n' || ch == '\r' || ch == KEY_ENTER) focus = 2;
+        } else if (focus == 1) {
+            if (ch == ' ') armor = !armor;
+            else if (ch == KEY_LEFT) focus = 0;
+            else if (ch == KEY_DOWN || ch == '\n' || ch == '\r' || ch == KEY_ENTER) focus = 2;
+        } else if (focus == 2) {
+            size_t plen = strlen(passphrase);
+            if (ch == KEY_BACKSPACE || ch == 127 || ch == 8) {
+                if (plen > 0) passphrase[plen - 1] = '\0';
+            } else if (ch == KEY_UP) {
+                focus = 0;
+            } else if (ch == KEY_DOWN) {
+                focus = 3;
+            } else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) {
+                confirmed = true;
+                break;
+            } else if (ch >= 32 && ch <= 126 && plen + 1 < sizeof(passphrase)) {
+                passphrase[plen] = (char)ch;
+                passphrase[plen + 1] = '\0';
+            }
+        } else if (focus == 3) {
+            if (ch == KEY_LEFT || ch == KEY_UP) focus = 2;
+            else if (ch == KEY_RIGHT) focus = 4;
+            else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER || ch == ' ') {
+                confirmed = true;
+                break;
+            }
+        } else if (focus == 4) {
+            if (ch == KEY_LEFT) focus = 3;
+            else if (ch == KEY_UP) focus = 2;
+            else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER || ch == ' ') break;
+        }
+    }
+
+    if (!confirmed) {
+        gt_secure_zero(passphrase, sizeof(passphrase));
+        ui_status_set(UI_STATUS_INFO, "Secret key backup export cancelled.");
+        return;
+    }
+
+    const char *ext = armor ? ".asc" : ".gpg";
+    char default_filename[128];
+    if (count == 1) {
+        snprintf(default_filename, sizeof(default_filename), "%s-secret-backup%s",
+                 targets[0]->key_id[0] ? targets[0]->key_id : "key", ext);
+    } else {
+        snprintf(default_filename, sizeof(default_filename), "secret-keys-backup%s", ext);
+    }
+
+    char *path = gt_file_dialog_show(GT_FILE_DIALOG_SAVE,
+                                     "Save Secret Key Backup File", "*", default_filename);
+    if (!path) {
+        gt_secure_zero(passphrase, sizeof(passphrase));
+        ui_status_set(UI_STATUS_INFO, "Secret key backup export cancelled.");
+        return;
+    }
+
+    const char *fprs[MAX_SELECTED_BATCH];
+    for (int i = 0; i < count; i++) {
+        fprs[i] = targets[i]->fingerprint[0] ? targets[i]->fingerprint : targets[i]->key_id;
+    }
+
+    char err_buf[512] = {0};
+    bool ok = gt_ops_export_secret_keys(fprs, count, armor, passphrase, path,
+                                        s_last_cmd, sizeof(s_last_cmd),
+                                        err_buf, sizeof(err_buf));
+    gt_secure_zero(passphrase, sizeof(passphrase));
+
+    if (ok) {
+        ui_status_set(UI_STATUS_SUCCESS, "Secret key backup (%s) saved to %s",
+                      armor ? "armored" : "binary", path);
+    } else {
+        ui_status_set(UI_STATUS_ERROR, "Secret key backup failed: %.*s", 60, err_buf);
     }
 
     free(path);
@@ -1968,40 +2266,130 @@ void gt_key_view_action_revoke(void)
 void gt_key_view_action_preview_cmd(void)
 {
     int win_w = (COLS > 76) ? 74 : (COLS - 2);
-    int win_h = 10;
-    if (win_w < 20 || LINES < win_h + 2) {
+    int win_h = (LINES > 20) ? 19 : (LINES - 2);
+    if (win_w < 24 || win_h < 10) {
         return;
     }
 
     int win_x = (COLS - win_w) / 2;
     int win_y = (LINES - win_h) / 2;
+    int list_h = win_h - 9;
+    if (list_h < 3) list_h = 3;
 
-    ui_draw_framed_box(win_y, win_x, win_h, win_w,
-                       " Educational GPG Command Line Preview ", true);
+    int total = ui_status_get_cmd_history_count();
+    int cur = 0;
+    int scroll = 0;
 
-    const char *cmd = ui_status_get_command();
-    if (!cmd || cmd[0] == '\0') {
-        cmd = s_last_cmd;
-    }
+    curs_set(0);
+    while (1) {
+        char title[80];
+        snprintf(title, sizeof(title), " GPG Command History Log (%d recorded) ", total);
+        ui_draw_framed_box(win_y, win_x, win_h, win_w, title, true);
 
-    int inner_w = win_w - 6;
-    size_t len = strlen(cmd);
-    attrset(COLOR_PAIR(UI_COLOR_PAIR_CMDBAR));
-    for (int row = 0; row < 4; row++) {
-        mvhline(win_y + 2 + row, win_x + 2, ' ', win_w - 4);
-        size_t offset = (size_t)row * (size_t)inner_w;
-        if (offset < len) {
-            mvprintw(win_y + 2 + row, win_x + 3, "%.*s", inner_w, cmd + offset);
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_LABEL) | A_BOLD);
+        mvaddstr(win_y + 1, win_x + 2,
+                 "Up/Down: Browse | PgUp/PgDn: Page | Esc/Enter: Close");
+
+        int inner_w = win_w - 4;
+        for (int r = 0; r < list_h; r++) {
+            int idx = scroll + r;
+            int ry = win_y + 2 + r;
+            if (idx < total) {
+                char ts[16] = {0};
+                const char *entry = ui_status_get_cmd_history_entry(idx, ts, sizeof(ts));
+                attr_t attr = (idx == cur)
+                              ? (COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD)
+                              : COLOR_PAIR(UI_COLOR_PAIR_FIELD_INACT);
+                attrset(attr);
+                mvhline(ry, win_x + 2, ' ', inner_w);
+                char line_buf[512];
+                snprintf(line_buf, sizeof(line_buf), "%2d. [%s] %s",
+                         idx + 1, ts, entry ? entry : "");
+                char fitted[512];
+                gt_utf8_format_col(line_buf, inner_w - 1, false, fitted, sizeof(fitted));
+                mvaddstr(ry, win_x + 2, fitted);
+            } else {
+                attrset(COLOR_PAIR(UI_COLOR_PAIR_FIELD_INACT));
+                mvhline(ry, win_x + 2, ' ', inner_w);
+                if (r == 0 && total == 0) {
+                    mvaddstr(ry, win_x + 3, "(No GPG commands executed yet)");
+                }
+            }
+        }
+
+        /* Full wrapped command detail pane for the highlighted entry */
+        int det_y = win_y + 2 + list_h + 1;
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_BORDER));
+        mvhline(det_y - 1, win_x + 1, ACS_HLINE, win_w - 2);
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
+        mvaddstr(det_y - 1, win_x + 3, " Full Command ");
+
+        const char *full_cmd = (total > 0)
+                               ? ui_status_get_cmd_history_entry(cur, NULL, 0)
+                               : ui_status_get_command();
+        if (!full_cmd) full_cmd = "";
+        size_t flen = strlen(full_cmd);
+        int wrap_w = win_w - 6;
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_CMDBAR));
+        for (int row = 0; row < 3; row++) {
+            mvhline(det_y + row, win_x + 2, ' ', inner_w);
+            size_t off = (size_t)row * (size_t)wrap_w;
+            if (off < flen) {
+                mvprintw(det_y + row, win_x + 3, "%.*s", wrap_w, full_cmd + off);
+            }
+        }
+
+        const char *btn = "[  Close  ]";
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD);
+        int bx = win_x + (win_w - (int)strlen(btn)) / 2;
+        int by = win_y + win_h - 2;
+        mvaddstr(by, bx, btn);
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_DEFAULT));
+        refresh();
+
+        int ch = getch();
+        if (ch == 27 || ch == '\n' || ch == '\r' || ch == KEY_ENTER || ch == 'q' || ch == 'Q') {
+            break;
+        }
+        if (total == 0) continue;
+
+        if (ch == KEY_UP || ch == 'k') {
+            if (cur > 0) {
+                cur--;
+                if (cur < scroll) scroll = cur;
+            }
+        } else if (ch == KEY_DOWN || ch == 'j') {
+            if (cur + 1 < total) {
+                cur++;
+                if (cur >= scroll + list_h) scroll = cur - list_h + 1;
+            }
+        } else if (ch == KEY_PPAGE) {
+            cur -= list_h;
+            if (cur < 0) cur = 0;
+            scroll = cur;
+        } else if (ch == KEY_NPAGE) {
+            cur += list_h;
+            if (cur >= total) cur = total - 1;
+            if (cur >= scroll + list_h) scroll = cur - list_h + 1;
+        } else if (ch == KEY_HOME) {
+            cur = 0;
+            scroll = 0;
+        } else if (ch == KEY_END) {
+            cur = total - 1;
+            scroll = (total > list_h) ? (total - list_h) : 0;
+        } else if (ch == KEY_MOUSE) {
+            MEVENT mev;
+            if (getmouse(&mev) == OK &&
+                (mev.bstate & (BUTTON1_CLICKED | BUTTON1_PRESSED | BUTTON1_DOUBLE_CLICKED))) {
+                if (mev.y >= win_y + 2 && mev.y < win_y + 2 + list_h) {
+                    int idx = scroll + (mev.y - (win_y + 2));
+                    if (idx >= 0 && idx < total) cur = idx;
+                } else if (mev.y == by) {
+                    break;
+                }
+            }
         }
     }
-
-    const char *btn = "[    OK    ]";
-    attrset(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD);
-    mvaddstr(win_y + win_h - 2, win_x + (win_w - (int)strlen(btn)) / 2, btn);
-    attrset(COLOR_PAIR(UI_COLOR_PAIR_DEFAULT));
-    refresh();
-
-    getch();
 }
 
 bool gt_key_view_handle_mouse(const ui_layout_t *layout,

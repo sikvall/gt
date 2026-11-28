@@ -17,6 +17,7 @@
 
 #include "ui/layout.h"
 #include <stdbool.h>
+#include <stddef.h>
 
 /**
  * @def UI_STATUS_MAX_LEN
@@ -79,6 +80,34 @@ void ui_status_set_command(const char *cmd);
  * @return Null-terminated string containing the latest GPG command.
  */
 const char *ui_status_get_command(void);
+
+/**
+ * @def UI_CMD_HISTORY_MAX
+ * @brief Maximum number of executed GPG commands retained in the history log.
+ */
+#define UI_CMD_HISTORY_MAX 50
+
+/**
+ * @brief Retrieve the number of recorded commands in the GPG command history log.
+ *
+ * @return Count of stored history entries (0 .. UI_CMD_HISTORY_MAX).
+ */
+int ui_status_get_cmd_history_count(void);
+
+/**
+ * @brief Retrieve a recorded GPG command history entry (0 = most recent).
+ *
+ * @param[in]  index    0-based recency index (0 = latest executed command).
+ * @param[out] time_out Optional buffer receiving "HH:MM:SS" timestamp.
+ * @param[in]  time_cap Capacity of time_out.
+ * @return Null-terminated command string, or NULL if index is out of range.
+ */
+const char *ui_status_get_cmd_history_entry(int index, char *time_out, size_t time_cap);
+
+/**
+ * @brief Clear the recorded GPG command history log.
+ */
+void ui_status_clear_cmd_history(void);
 
 /**
  * @brief Render the GPG command line bar (LINES - 2) and bottom status line (LINES - 1).

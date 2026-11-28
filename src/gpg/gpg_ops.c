@@ -145,6 +145,31 @@ bool gt_ops_export_key(const char *target, bool is_secret, bool armor,
                               cmd_out, cmd_cap, err_out, err_cap);
 }
 
+bool gt_ops_export_secret_keys(const char *const targets[], int target_count,
+                               bool armor, const char *passphrase,
+                               const char *outfile,
+                               char *cmd_out, size_t cmd_cap,
+                               char *err_out, size_t err_cap)
+{
+    if (!targets || target_count <= 0 || !outfile) {
+        return false;
+    }
+
+    const char *argv[GT_CMD_MAX_ARGS];
+    if (gt_cmd_build_export_secret_keys(argv, targets, target_count,
+                                        armor, passphrase, outfile) == 0) {
+        return false;
+    }
+
+    gt_gpg_result_t res;
+    bool executed = gt_gpg_run(argv, NULL, 0, &res);
+    copy_cmd_and_err(&res, cmd_out, cmd_cap, err_out, err_cap);
+
+    bool success = executed && (res.exit_code == 0);
+    gt_gpg_result_free(&res);
+    return success;
+}
+
 bool gt_ops_set_trust_batch(const char *const fingerprints[], int count,
                             gt_trust_level_t trust,
                             char *cmd_out, size_t cmd_cap,

@@ -10,9 +10,9 @@ In addition to easing day-to-day operations, **a core objective of `gt` is educa
 
 ## Key Features
 
-- **Key Management**: List, inspect, generate, and manage trust levels for public and secret keys.
-- **Educational Command Preview**: View and copy the exact `gpg` command line executed behind the scenes.
-- **Easy Import & Export**: Import keys from files or keyservers and export public/private keys with a few keystrokes.
+- **Key Management**: List, inspect, generate, update, and manage trust levels for public and secret keys with color-coded health badges (`[OK]`, `[<30d]`, `[EXP]`, `[REV]`), ASCII-armored or binary public/secret key backup exports, and revocation certificate export.
+- **Educational Command History Log**: Live `GPG $` bar plus a scrollable GPG Command History Log (`File -> Command Log` / `[P]`) recording the last 50 executed `gpg` commands.
+- **Persistent Settings & Security Hardening**: Interactive Settings dialog (`Alt+S`) saved as `key=value` in `~/.config/gt/settings` (configurable `gpg` binary path, keyserver, theme, wrap column, defaults); passphrases delivered via `--passphrase-fd 4` (never exposed in `argv`), compiler-safe memory wiping (`gt_secure_zero`), and Linux core-dump protection (`PR_SET_DUMPABLE=0`).
 - **Encryption, Decryption, Signing & Verification**: Multi-recipient public-key and symmetric passphrase encryption (`Ctrl+R`, encrypting only the marked selection if text is selected or the full buffer otherwise), mixed plaintext/ciphertext decryption (`Ctrl+D`, preserving all unencrypted text outside OpenPGP blocks), clearsign & detached signing (`Ctrl+B`), and inline/detached signature verification (`Ctrl+Y`). Encryption explicitly offers the choice to sign before encrypting (`Sign First` / `F3`).
 - **File Menu Operations**: Standalone file encryption (with interactive checkboxes for ASCII Armor `.asc` vs Binary `.gpg`, inline signing, and detached signature creation), decryption, signing, and signature verification directly from the File menu (`Alt+F -> E/D/i/V`) without altering the active editor buffer.
 - **Full-Screen UTF-8 Text & Markdown Editor**: Draft and read messages in a built-in editor (`Enter` / `Ctrl+N` / `Ctrl+O` / `Ctrl+S`) defaulting to plain text (`.txt`) with `Ctrl+L` to toggle live Markdown (`.md`) syntax highlighting; live column ruler with 78-column default word wrapping (`Ctrl+W` to configure or disable); visual text selection via `Ctrl+A` (Select All), mouse drag/double-click, `Ctrl+Space` anchor mark, and `Shift+Arrows`; OS system clipboard sync (`wl-copy`, `xclip`/`xsel`, OSC 52) on `Ctrl+C`/`Ctrl+X`/`Ctrl+K`; `Ctrl+V`/`Ctrl+Y` paste/yank; `Home` / `Ctrl+E` (End); and unsaved-changes confirmation prompts (`Are you sure? [y/n]`).
@@ -32,6 +32,7 @@ In addition to easing day-to-day operations, **a core objective of `gt` is educa
 | **Editor Select All / Mark** | `Ctrl+A` / `Shift+Arrows` | `Ctrl+Space` + Move | Select entire buffer, or set anchor mark and extend range |
 | **Editor Copy / Cut / Paste** | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Mouse Drag / Click | OS clipboard sync + visual selection |
 | **Editor Kill Line & Yank** | `Ctrl+K` / `Ctrl+Y` | - | Unix standard line kill and yank (same as `Ctrl+V`) |
+| **Editor Undo / Redo** | `Ctrl+Z` / `Ctrl+^` | `Ctrl+\` (Redo) | 64-step buffer undo and redo |
 | **Editor Format & Wrap** | `Ctrl+L` / `Ctrl+W` | - | Toggle `.txt`/`.md` mode; configure 78-col wrap / off |
 | **Message Encrypt / Decrypt** | `Ctrl+R` / `Ctrl+D` | `Alt+M` -> `E` / `D` | Encrypt selection or buffer; decrypt preserving plain text |
 

@@ -117,17 +117,19 @@ void ui_menu_init(void)
     ui_menu_t *keys_menu = &s_menu_bar.menus[s_menu_bar.menu_count++];
     keys_menu->title = "Keys";
     keys_menu->first_letter = 'K';
-    keys_menu->width = 26;
-    menu_add_item(keys_menu, "List Public Keys",   'P', NULL, MENU_ACTION_KEYS_LIST_PUB);
-    menu_add_item(keys_menu, "List Secret Keys",   'S', NULL, MENU_ACTION_KEYS_LIST_SEC);
+    keys_menu->width = 30;
+    menu_add_item(keys_menu, "List Public Keys",          'P', NULL, MENU_ACTION_KEYS_LIST_PUB);
+    menu_add_item(keys_menu, "List Secret Keys",          'S', NULL, MENU_ACTION_KEYS_LIST_SEC);
     menu_add_separator(keys_menu);
-    menu_add_item(keys_menu, "Search Keys...",     'e', NULL, MENU_ACTION_KEYS_SEARCH);
-    menu_add_item(keys_menu, "Import Key...",      'I', NULL, MENU_ACTION_KEYS_IMPORT);
-    menu_add_item(keys_menu, "Export Selected...", 'E', NULL, MENU_ACTION_KEYS_EXPORT);
-    menu_add_item(keys_menu, "Update Key Info...", 'U', NULL, MENU_ACTION_KEYS_UPDATE);
-    menu_add_item(keys_menu, "Delete Selected...", 'D', NULL, MENU_ACTION_KEYS_DELETE);
+    menu_add_item(keys_menu, "Search Keys...",            'e', NULL, MENU_ACTION_KEYS_SEARCH);
+    menu_add_item(keys_menu, "Import Key...",             'I', NULL, MENU_ACTION_KEYS_IMPORT);
+    menu_add_item(keys_menu, "Export Selected...",        'E', NULL, MENU_ACTION_KEYS_EXPORT);
+    menu_add_item(keys_menu, "Export Secret Key...",      'B', NULL, MENU_ACTION_KEYS_EXPORT_SEC);
+    menu_add_item(keys_menu, "Export Revocation Cert...", 'R', NULL, MENU_ACTION_KEYS_REVOKE);
+    menu_add_item(keys_menu, "Update Key Info...",        'U', NULL, MENU_ACTION_KEYS_UPDATE);
+    menu_add_item(keys_menu, "Delete Selected...",        'D', NULL, MENU_ACTION_KEYS_DELETE);
     menu_add_separator(keys_menu);
-    menu_add_item(keys_menu, "Generate Keypair",   'G', NULL, MENU_ACTION_KEYS_GENERATE);
+    menu_add_item(keys_menu, "Generate Keypair",          'G', NULL, MENU_ACTION_KEYS_GENERATE);
 
     /* --- 4. Settings Menu ('S') --- */
     ui_menu_t *settings_menu = &s_menu_bar.menus[s_menu_bar.menu_count++];

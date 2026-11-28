@@ -19,6 +19,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replaced raw expiration string entry when creating/updating keys with an interactive **Expiration Date Picker** featuring presets (`30d`, `90d`, `6m`, `1y`, `2y`, `5y`, `Never`, `Custom Date`), live `YYYY-MM-DD` calendar calculation, keyboard date stepping (`Arrows` day, `[ ]` month, `< >` year), strict calendar/leap-year validation, and RSA (2048/3072/4096) + Ed25519/Cv25519 algorithm selection.
 
 ### Added
+- **Security & Cryptographic Hardening**:
+  - Delivered all passphrases to `gpg` via dedicated anonymous pipe (`--passphrase-fd 4`) in `src/gpg/gpg_runner.c` instead of `argv` so secrets never appear in `/proc/<pid>/cmdline`.
+  - Added compiler-safe `gt_secure_zero()` memory wiping for passphrase buffers across `crypto_view.c`, `key_view.c`, `gpg_runner.c`, and `gpg_cmd.c`.
+  - Enabled Linux core-dump protection (`prctl(PR_SET_DUMPABLE, 0)`) at startup in `src/main.c`.
+  - Fixed `gt_cmd_build_gen_key()` to emit `Passphrase:` before `%commit` when creating passphrase-protected keys.
+- **Persistent Settings Dialog (`~/.config/gt/settings`)**:
+  - Added `src/config.h`/`src/config.c` (`key=value` config store) and `src/ui/settings_view.h`/`src/ui/settings_view.c` wired to `Settings` (`Alt+S`), supporting configurable `gpg` binary path (`gt_gpg_set_binary`), keyserver URL, live color theme switcher, default wrap column, default `.txt`/`.md` mode, and default armor format.
+- **Key Management Exports & Health Badges (`Keys` menu)**:
+  - Added `Keys -> Export Secret Key...` (`gt_key_view_action_export_secret` / `gt_ops_export_secret_keys`) for offline secret key backup with security warning, ASCII Armor/Binary checkboxes, and passphrase prompt.
+  - Added ASCII Armor (`.asc`) vs Binary (`.gpg`) format chooser to all key exports (`Keys -> Export Selected...`).
+  - Added `Keys -> Export Revocation Cert...` directly to the `Keys` menu.
+  - Added color-coded Keyring Health & Expiration Badges (`[OK]`, `[<30d]`, `[EXP]`, `[REV]`) in Key Manager table and Key Inspector.
+- **Editor Undo / Redo**:
+  - Added 64-step Undo (`Ctrl+Z`) and Redo (`Ctrl+^` / `Ctrl+\`) snapshot history in `src/ui/editor.c`.
+- **GPG Command History Log (`File -> Command Log` / `[P]`)**:
+  - Added a 50-entry timestamped command ring buffer in `src/ui/status.c` and upgraded `gt_key_view_action_preview_cmd()` into an interactive, scrollable history viewer with full wrapped command details.
 - Added an interactive **Column Ruler** (`Col | ....+...10....+...20...`) across the top of the editor viewport showing 10-column numbering, live cursor column highlight, and an amber wrap-margin marker (`v`).
 - Added automatic **78-column word wrapping** by default in the editor (`gt_editor_get_wrap_col` / `gt_editor_set_wrap_col`), with **`Ctrl+W`** opening a Text Wrapping configuration dialog to adjust the wrap column or disable wrapping completely.
 - Enhanced **Decrypt Message (`Ctrl+D`)** (`gt_ops_decrypt_mixed_buffer`) to preserve all unencrypted text before, between, and after OpenPGP blocks (supporting multiple encrypted blocks or a marked selection in the same buffer), enabling free mixing of unencrypted and encrypted sections.

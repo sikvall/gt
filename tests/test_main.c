@@ -20,6 +20,7 @@
  * @date 2026-11-27
  */
 
+#include "config.h"
 #include "model/key.h"
 #include "gpg/gpg_cmd.h"
 #include "gpg/gpg_runner.h"
@@ -386,7 +387,7 @@ static void test_key_ops_integration(void)
         printf("         Executed: %s\n", cmd_log);
     }
 
-    /* Operation 4: Export public key */
+    /* Operation 4: Export public key (armored + binary) & secret key backup */
     char export_file[1024];
     snprintf(export_file, sizeof(export_file), "%s/alice_pub.asc", created_dir);
     if (alice_fpr[0] != '\0') {
@@ -395,6 +396,25 @@ static void test_key_ops_integration(void)
         struct stat st;
         TEST_ASSERT(stat(export_file, &st) == 0 && st.st_size > 0, "Exported public key file exists and non-empty");
         printf("         Executed: %s\n", cmd_log);
+
+        char pub_bin[1024];
+        snprintf(pub_bin, sizeof(pub_bin), "%s/alice_pub.gpg", created_dir);
+        bool exp_bin_ok = gt_ops_export_key(alice_fpr, false, false, pub_bin, cmd_log, sizeof(cmd_log), err_buf, sizeof(err_buf));
+        TEST_ASSERT(exp_bin_ok && stat(pub_bin, &st) == 0 && st.st_size > 0,
+                    "Operation 4b: Export public key to binary (.gpg) file");
+
+        char sec_asc[1024], sec_bin[1024];
+        snprintf(sec_asc, sizeof(sec_asc), "%s/alice_sec.asc", created_dir);
+        snprintf(sec_bin, sizeof(sec_bin), "%s/alice_sec.gpg", created_dir);
+        const char *sec_targets[1] = { alice_fpr };
+        bool sec_asc_ok = gt_ops_export_secret_keys(sec_targets, 1, true, "", sec_asc,
+                                                    cmd_log, sizeof(cmd_log), err_buf, sizeof(err_buf));
+        bool sec_bin_ok = gt_ops_export_secret_keys(sec_targets, 1, false, "", sec_bin,
+                                                    cmd_log, sizeof(cmd_log), err_buf, sizeof(err_buf));
+        TEST_ASSERT(sec_asc_ok && stat(sec_asc, &st) == 0 && st.st_size > 0,
+                    "Operation 4c: Export secret key backup in ASCII-armored (.asc) format");
+        TEST_ASSERT(sec_bin_ok && stat(sec_bin, &st) == 0 && st.st_size > 0,
+                    "Operation 4d: Export secret key backup in binary (.gpg) format");
     }
 
     /* Operation 5: Generate revocation certificate */
@@ -1162,6 +1182,98 @@ static void test_markdown_editor(void)
     TEST_ASSERT(after_rep != NULL && strcmp(after_rep, "Header\n[ENCRYPTED]\nFooter\n") == 0,
                 "Replacing marked selection preserves surrounding buffer text");
     free(after_rep);
+
+    /* Editor Undo (Ctrl+Z / 26) & Redo (Ctrl+^ / 30) */
+    gt_editor_handle_key(26); /* Ctrl+Z: undo replace_selection */
+    char *after_undo = gt_editor_get_text(NULL);
+    TEST_ASSERT(after_undo != NULL && strcmp(after_undo, "Header\nSecret Part\nFooter\n") == 0,
+                "Ctrl+Z (26) undoes previous edit and restores original text");
+    free(after_undo);
+
+    gt_editor_handle_key(30); /* Ctrl+^: redo replace_selection */
+    char *after_redo = gt_editor_get_text(NULL);
+    TEST_ASSERT(after_redo != NULL && strcmp(after_redo, "Header\n[ENCRYPTED]\nFooter\n") == 0,
+                "Ctrl+^ (30) redoes undone edit cleanly");
+    free(after_redo);
+
+    /* Security hardening, config persistence, keyring health badges & command history */
+    char sec_buf[32] = "TopSecretPassphrase!";
+    gt_secure_zero(sec_buf, sizeof(sec_buf));
+    bool all_zero = true;
+    for (size_t i = 0; i < sizeof(sec_buf); i++) {
+        if (sec_buf[i] != 0) all_zero = false;
+    }
+    TEST_ASSERT(all_zero, "gt_secure_zero wipes sensitive buffer completely");
+
+    const char *pargv[GT_CMD_MAX_ARGS];
+    char pstdin[1024];
+    gt_key_gen_params_t pgen = { "Pass User", "pass@test.local", "", "RSA", 2048, "1y", "MySecret!" };
+    gt_cmd_build_gen_key(pargv, pstdin, sizeof(pstdin), &pgen);
+    const char *p_pos = strstr(pstdin, "Passphrase: MySecret!\n");
+    const char *c_pos = strstr(pstdin, "%commit\n");
+    TEST_ASSERT(p_pos != NULL && c_pos != NULL && p_pos < c_pos,
+                "gt_cmd_build_gen_key places Passphrase directive before %commit");
+
+    gt_gpg_set_binary("/opt/custom/gpg2");
+    TEST_ASSERT(strcmp(gt_gpg_get_binary(), "/opt/custom/gpg2") == 0,
+                "gt_gpg_set_binary overrides GPG executable path");
+    gt_gpg_set_binary(NULL);
+    TEST_ASSERT(strcmp(gt_gpg_get_binary(), "gpg") == 0,
+                "gt_gpg_set_binary(NULL) restores default 'gpg' binary");
+
+    char cfg_tmp[] = "/tmp/gt_cfg_test_XXXXXX";
+    int cfd = mkstemp(cfg_tmp);
+    if (cfd >= 0) {
+        close(cfd);
+        gt_config_t wcfg, rcfg;
+        gt_config_defaults(&wcfg);
+        snprintf(wcfg.gpg_path, sizeof(wcfg.gpg_path), "/usr/local/bin/gpg");
+        snprintf(wcfg.keyserver, sizeof(wcfg.keyserver), "hkps://keyserver.ubuntu.com");
+        wcfg.theme = 2;
+        wcfg.wrap_col = 72;
+        wcfg.markdown_default = true;
+        wcfg.default_armor = false;
+        TEST_ASSERT(gt_config_save_path(cfg_tmp, &wcfg),
+                    "gt_config_save_path writes key=value settings file");
+        TEST_ASSERT(gt_config_load_path(cfg_tmp, &rcfg) &&
+                    strcmp(rcfg.gpg_path, "/usr/local/bin/gpg") == 0 &&
+                    strcmp(rcfg.keyserver, "hkps://keyserver.ubuntu.com") == 0 &&
+                    rcfg.theme == 2 && rcfg.wrap_col == 72 &&
+                    rcfg.markdown_default == true && rcfg.default_armor == false,
+                    "gt_config_load_path restores all key=value settings accurately");
+        unlink(cfg_tmp);
+    }
+
+    gt_key_t hk;
+    memset(&hk, 0, sizeof(hk));
+    time_t now_t = 1700000000;
+    hk.validity = GT_TRUST_FULL;
+    hk.expires_time = now_t + 100 * 86400;
+    TEST_ASSERT(gt_key_assess_health(&hk, now_t) == GT_KEY_HEALTH_OK &&
+                strcmp(gt_key_health_badge(GT_KEY_HEALTH_OK), "[OK]") == 0,
+                "Keyring health badge classifies healthy key as [OK]");
+    hk.expires_time = now_t + 10 * 86400;
+    TEST_ASSERT(gt_key_assess_health(&hk, now_t) == GT_KEY_HEALTH_EXPIRING_SOON &&
+                strcmp(gt_key_health_badge(GT_KEY_HEALTH_EXPIRING_SOON), "[<30d]") == 0,
+                "Keyring health badge classifies key expiring <30d as [<30d]");
+    hk.expires_time = now_t - 60;
+    TEST_ASSERT(gt_key_assess_health(&hk, now_t) == GT_KEY_HEALTH_EXPIRED &&
+                strcmp(gt_key_health_badge(GT_KEY_HEALTH_EXPIRED), "[EXP]") == 0,
+                "Keyring health badge classifies expired key as [EXP]");
+    hk.validity = GT_TRUST_REVOKED;
+    TEST_ASSERT(gt_key_assess_health(&hk, now_t) == GT_KEY_HEALTH_REVOKED &&
+                strcmp(gt_key_health_badge(GT_KEY_HEALTH_REVOKED), "[REV]") == 0,
+                "Keyring health badge classifies revoked key as [REV]");
+
+    ui_status_clear_cmd_history();
+    ui_status_set_command("gpg --list-keys");
+    ui_status_set_command("gpg --export-secret-keys ABC");
+    TEST_ASSERT(ui_status_get_cmd_history_count() == 2 &&
+                strcmp(ui_status_get_cmd_history_entry(0, NULL, 0),
+                       "gpg --export-secret-keys ABC") == 0 &&
+                strcmp(ui_status_get_cmd_history_entry(1, NULL, 0),
+                       "gpg --list-keys") == 0,
+                "GPG command history ring buffer records and retrieves commands in recency order");
 
     /* 4. Crypto Message Actions Bypass File Dialog on Empty / Non-PGP Buffer */
     gt_editor_action_clear();

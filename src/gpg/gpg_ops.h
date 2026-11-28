@@ -71,6 +71,26 @@ bool gt_ops_export_keys(const char *const targets[], int target_count,
                         char *err_out, size_t err_cap);
 
 /**
+ * @brief 4c. Export one or more secret keys for backup (ASCII-armored or binary).
+ *
+ * @param[in]  targets      Array of secret key fingerprints or key IDs.
+ * @param[in]  target_count Number of entries in targets.
+ * @param[in]  armor        True for ASCII-armored (.asc), false for binary (.gpg).
+ * @param[in]  passphrase   Optional secret key passphrase (NULL or "" if unprotected).
+ * @param[in]  outfile      Destination backup file path.
+ * @param[out] cmd_out      Optional buffer receiving executed CLI command.
+ * @param[in]  cmd_cap      Capacity of cmd_out.
+ * @param[out] err_out      Optional buffer receiving error details.
+ * @param[in]  err_cap      Capacity of err_out.
+ * @return true on success, false on error.
+ */
+bool gt_ops_export_secret_keys(const char *const targets[], int target_count,
+                               bool armor, const char *passphrase,
+                               const char *outfile,
+                               char *cmd_out, size_t cmd_cap,
+                               char *err_out, size_t err_cap);
+
+/**
  * @brief 5. Sign a key with another key on the keyring.
  */
 bool gt_ops_sign_key(const char *signer_fpr, const char *target_fpr,

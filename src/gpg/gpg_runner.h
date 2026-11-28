@@ -44,6 +44,17 @@ typedef struct {
 void gt_gpg_result_init(gt_gpg_result_t *result);
 
 /**
+ * @brief Compiler-barrier secure memory wipe for passphrases and sensitive buffers.
+ *
+ * Uses a volatile pointer so optimizing compilers (-O2/-O3) cannot eliminate
+ * dead stores before stack buffers go out of scope.
+ *
+ * @param[in,out] ptr Pointer to memory region to wipe (safe if NULL).
+ * @param[in]     len Number of bytes to zero.
+ */
+void gt_secure_zero(void *ptr, size_t len);
+
+/**
  * @brief Free all dynamically allocated buffers inside a GPG result structure.
  *
  * @param[in,out] result Pointer to result structure to free.

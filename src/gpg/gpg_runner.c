@@ -45,6 +45,17 @@ void gt_gpg_result_init(gt_gpg_result_t *result)
     result->exit_code = -1;
 }
 
+void gt_secure_zero(void *ptr, size_t len)
+{
+    if (!ptr || len == 0) {
+        return;
+    }
+    volatile unsigned char *p = (volatile unsigned char *)ptr;
+    while (len--) {
+        *p++ = 0;
+    }
+}
+
 void gt_gpg_result_free(gt_gpg_result_t *result)
 {
     if (!result) {
@@ -157,45 +168,86 @@ bool gt_gpg_run(const char *const argv[], const void *input_data,
         return false;
     }
 
+    /*
+     * Security hardening: never pass passphrases in child argv (visible via
+     * /proc/<pid>/cmdline). Rewrite "--passphrase <val>" to "--passphrase-fd 4"
+     * and deliver the passphrase over a dedicated anonymous pipe on FD 4.
+     */
+    const char *exec_argv[132];
+    const char *pass_secret = NULL;
+    bool use_pass_fd = false;
+    int eargc = 0;
+    for (int i = 0; argv[i] != NULL && eargc + 2 < 132; i++) {
+        if (strcmp(argv[i], "--passphrase") == 0 && argv[i + 1] != NULL) {
+            exec_argv[eargc++] = "--passphrase-fd";
+            exec_argv[eargc++] = "4";
+            pass_secret = argv[i + 1];
+            use_pass_fd = true;
+            i++; /* skip secret value */
+        } else {
+            exec_argv[eargc++] = argv[i];
+        }
+    }
+    exec_argv[eargc] = NULL;
+
+    int pipe_pass[2] = { -1, -1 };
+    if (use_pass_fd) {
+        if (pipe(pipe_pass) != 0) {
+            close(pipe_stdin[0]);  close(pipe_stdin[1]);
+            close(pipe_stdout[0]); close(pipe_stdout[1]);
+            close(pipe_stderr[0]); close(pipe_stderr[1]);
+            close(pipe_status[0]); close(pipe_status[1]);
+            return false;
+        }
+    }
+
     pid_t pid = fork();
     if (pid < 0) {
         close(pipe_stdin[0]);  close(pipe_stdin[1]);
         close(pipe_stdout[0]); close(pipe_stdout[1]);
         close(pipe_stderr[0]); close(pipe_stderr[1]);
         close(pipe_status[0]); close(pipe_status[1]);
+        if (use_pass_fd) { close(pipe_pass[0]); close(pipe_pass[1]); }
         return false;
     }
 
     if (pid == 0) {
         /*
          * Relocate source descriptors above 10 before dup2 to prevent
-         * pipe_stdin (often allocated at FD 3) from colliding with status-fd 3.
+         * pipe_stdin (often allocated at FD 3) from colliding with status-fd 3
+         * or passphrase-fd 4.
          */
         int s_in   = fcntl(pipe_stdin[0], F_DUPFD, 10);
         int s_out  = fcntl(pipe_stdout[1], F_DUPFD, 10);
         int s_err  = fcntl(pipe_stderr[1], F_DUPFD, 10);
         int s_stat = fcntl(pipe_status[1], F_DUPFD, 10);
+        int s_pass = use_pass_fd ? fcntl(pipe_pass[0], F_DUPFD, 10) : -1;
 
         /* Close original pipe file descriptors */
         close(pipe_stdin[0]);  close(pipe_stdin[1]);
         close(pipe_stdout[0]); close(pipe_stdout[1]);
         close(pipe_stderr[0]); close(pipe_stderr[1]);
         close(pipe_status[0]); close(pipe_status[1]);
+        if (use_pass_fd) { close(pipe_pass[0]); close(pipe_pass[1]); }
 
         /* Bind to standard target descriptors */
         dup2(s_in, STDIN_FILENO);
         dup2(s_out, STDOUT_FILENO);
         dup2(s_err, STDERR_FILENO);
         dup2(s_stat, 3); /* GPG --status-fd */
+        if (s_pass >= 0) {
+            dup2(s_pass, 4); /* GPG --passphrase-fd */
+        }
 
         /* Close relocated descriptors */
         close(s_in);
         close(s_out);
         close(s_err);
         close(s_stat);
+        if (s_pass >= 0) close(s_pass);
 
         /* Execute target GPG command */
-        execvp(argv[0], (char *const *)argv);
+        execvp(exec_argv[0], (char *const *)exec_argv);
         _exit(127);
     }
 
@@ -204,6 +256,21 @@ bool gt_gpg_run(const char *const argv[], const void *input_data,
     close(pipe_stdout[1]);
     close(pipe_stderr[1]);
     close(pipe_status[1]);
+    if (use_pass_fd) {
+        close(pipe_pass[0]);
+        /* Feed passphrase + newline over FD 4 and wipe temporary buffer immediately */
+        size_t plen = pass_secret ? strlen(pass_secret) : 0;
+        char pbuf[512];
+        size_t to_write = (plen < sizeof(pbuf) - 1) ? plen : (sizeof(pbuf) - 1);
+        if (to_write > 0) {
+            memcpy(pbuf, pass_secret, to_write);
+        }
+        pbuf[to_write++] = '\n';
+        ssize_t nw = write(pipe_pass[1], pbuf, to_write);
+        (void)nw;
+        gt_secure_zero(pbuf, sizeof(pbuf));
+        close(pipe_pass[1]);
+    }
 
     int fd_in     = pipe_stdin[1];
     int fd_out    = pipe_stdout[0];

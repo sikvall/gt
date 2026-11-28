@@ -1,5 +1,6 @@
 # List of source files containing translatable strings for GNU gettext
 src/main.c
+src/config.c
 src/model/key.c
 src/gpg/gpg_cmd.c
 src/gpg/gpg_ops.c
@@ -13,5 +14,6 @@ src/ui/help_view.c
 src/ui/key_view.c
 src/ui/layout.c
 src/ui/menu.c
+src/ui/settings_view.c
 src/ui/status.c
 src/ui/utf8_util.c

@@ -248,6 +248,16 @@ void gt_editor_action_kill_line(void);
 void gt_editor_action_yank(void);
 
 /**
+ * @brief Undo the most recent buffer edit (Ctrl+Z).
+ */
+void gt_editor_action_undo(void);
+
+/**
+ * @brief Redo the most recently undone edit (Ctrl+^ / Ctrl+\).
+ */
+void gt_editor_action_redo(void);
+
+/**
  * @brief Set selection mark at current cursor position (Ctrl+Space).
  */
 void gt_editor_set_mark(void);

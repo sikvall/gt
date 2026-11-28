@@ -16,8 +16,37 @@
 #define GT_UI_KEY_VIEW_H
 
 #include "ui/layout.h"
+#include "model/key.h"
 #include <stdbool.h>
+#include <time.h>
 #include <curses.h>
+
+/**
+ * @brief Health / expiration status classification for keyring badges.
+ */
+typedef enum {
+    GT_KEY_HEALTH_OK = 0,        /**< Valid and not expiring within 30 days */
+    GT_KEY_HEALTH_EXPIRING_SOON, /**< Valid but expiring within 30 days */
+    GT_KEY_HEALTH_EXPIRED,       /**< Past expiration date */
+    GT_KEY_HEALTH_REVOKED        /**< Revoked key */
+} gt_key_health_t;
+
+/**
+ * @brief Evaluate the health status of a key relative to @p now.
+ *
+ * @param[in] key Pointer to key model.
+ * @param[in] now Reference Unix timestamp (pass time(NULL) in live UI).
+ * @return Health classification enum.
+ */
+gt_key_health_t gt_key_assess_health(const gt_key_t *key, time_t now);
+
+/**
+ * @brief Return the short visual badge string ("[OK]", "[<30d]", "[EXP]", "[REV]").
+ *
+ * @param[in] health Health classification enum.
+ * @return Static null-terminated badge string.
+ */
+const char *gt_key_health_badge(gt_key_health_t health);
 
 /**
  * @brief Reload the active key manager state while preserving marked keys.
@@ -72,9 +101,14 @@ void gt_key_view_action_create(void);
 void gt_key_view_action_import(void);
 
 /**
- * @brief Export all selected keys (or current cursor key) to an armored file.
+ * @brief Export all selected keys (or current cursor key) in ASCII-armored or binary format.
  */
 void gt_key_view_action_export(void);
+
+/**
+ * @brief Export secret key(s) for backup with security warning, format choice, and passphrase.
+ */
+void gt_key_view_action_export_secret(void);
 
 /**
  * @brief Open the Update Key Information dialog for selected/current key(s).

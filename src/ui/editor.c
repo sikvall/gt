@@ -45,6 +45,17 @@
 #  endif
 #endif
 
+#define GT_EDITOR_MAX_UNDO 64
+
+/**
+ * @brief Snapshot of buffer text and cursor position for Undo/Redo.
+ */
+typedef struct {
+    char *text;
+    int cur_row;
+    size_t cur_col_byte;
+} gt_editor_snap_t;
+
 /**
  * @brief Internal state of the full-screen Markdown editor singleton.
  */
@@ -68,6 +79,10 @@ typedef struct {
     bool mouse_dragging;     /**< True while dragging mouse selection in text viewport */
     int mark_row;            /**< 0-based anchor line index */
     size_t mark_col_byte;    /**< Byte offset of anchor within lines[mark_row] */
+    gt_editor_snap_t undo_stack[GT_EDITOR_MAX_UNDO]; /**< Undo history snapshots */
+    int undo_count;          /**< Active undo stack depth */
+    gt_editor_snap_t redo_stack[GT_EDITOR_MAX_UNDO]; /**< Redo history snapshots */
+    int redo_count;          /**< Active redo stack depth */
 } gt_editor_state_t;
 
 static gt_editor_state_t s_ed;
@@ -367,9 +382,59 @@ static void join_with_next_line(int row)
  * Lifecycle, Buffer & File I/O API
  * ========================================================================== */
 
+static void ensure_init(void);
+
+static void clear_snap_stack(gt_editor_snap_t *stack, int *count)
+{
+    for (int i = 0; i < *count; i++) {
+        free(stack[i].text);
+        stack[i].text = NULL;
+    }
+    *count = 0;
+}
+
+static void push_snap(gt_editor_snap_t *stack, int *count)
+{
+    char *txt = gt_editor_get_text(NULL);
+    if (!txt) return;
+
+    if (*count >= GT_EDITOR_MAX_UNDO) {
+        free(stack[0].text);
+        memmove(&stack[0], &stack[1], (GT_EDITOR_MAX_UNDO - 1) * sizeof(gt_editor_snap_t));
+        (*count)--;
+    }
+    stack[*count].text = txt;
+    stack[*count].cur_row = s_ed.cur_row;
+    stack[*count].cur_col_byte = s_ed.cur_col_byte;
+    (*count)++;
+}
+
+static void push_undo_snapshot(void)
+{
+    ensure_init();
+    push_snap(s_ed.undo_stack, &s_ed.undo_count);
+    clear_snap_stack(s_ed.redo_stack, &s_ed.redo_count);
+}
+
+static void restore_snap(const gt_editor_snap_t *snap)
+{
+    if (!snap || !snap->text) return;
+    gt_editor_set_text(snap->text, strlen(snap->text));
+    s_ed.cur_row = snap->cur_row;
+    if (s_ed.cur_row >= s_ed.line_count) s_ed.cur_row = s_ed.line_count - 1;
+    if (s_ed.cur_row < 0) s_ed.cur_row = 0;
+    size_t llen = strlen(s_ed.lines[s_ed.cur_row]);
+    s_ed.cur_col_byte = (snap->cur_col_byte <= llen) ? snap->cur_col_byte : llen;
+    s_ed.has_selection = false;
+    s_ed.mark_active = false;
+    s_ed.is_modified = true;
+}
+
 void gt_editor_init(void)
 {
     free_all_lines();
+    clear_snap_stack(s_ed.undo_stack, &s_ed.undo_count);
+    clear_snap_stack(s_ed.redo_stack, &s_ed.redo_count);
     s_ed.filepath[0] = '\0';
     s_ed.is_modified = false;
     s_ed.markdown_mode = false; /* Default to plain text (.txt) */
@@ -390,6 +455,8 @@ void gt_editor_init(void)
 void gt_editor_free(void)
 {
     free_all_lines();
+    clear_snap_stack(s_ed.undo_stack, &s_ed.undo_count);
+    clear_snap_stack(s_ed.redo_stack, &s_ed.redo_count);
     free(s_ed.clipboard);
     s_ed.clipboard = NULL;
     s_ed.is_open = false;
@@ -1006,6 +1073,7 @@ bool gt_editor_replace_selection(const char *text, size_t len)
 {
     ensure_init();
     if (!s_ed.has_selection) return false;
+    push_undo_snapshot();
     if (!delete_selection()) return false;
 
     if (text && len > 0) {
@@ -1252,6 +1320,7 @@ static void sync_to_system_clipboard(const char *text)
 void gt_editor_action_cut(void)
 {
     ensure_init();
+    push_undo_snapshot();
     if (s_ed.has_selection && copy_selection_to_clipboard()) {
         sync_to_system_clipboard(s_ed.clipboard);
         delete_selection();
@@ -1340,6 +1409,7 @@ void gt_editor_action_paste(void)
         ui_status_set(UI_STATUS_WARN, "Clipboard is empty.");
         return;
     }
+    push_undo_snapshot();
     if (s_ed.has_selection) {
         delete_selection();
     }
@@ -1350,6 +1420,7 @@ void gt_editor_action_paste(void)
 void gt_editor_action_kill_line(void)
 {
     ensure_init();
+    push_undo_snapshot();
     if (s_ed.has_selection && copy_selection_to_clipboard()) {
         sync_to_system_clipboard(s_ed.clipboard);
         delete_selection();
@@ -1387,6 +1458,38 @@ void gt_editor_action_kill_line(void)
 void gt_editor_action_yank(void)
 {
     gt_editor_action_paste();
+}
+
+void gt_editor_action_undo(void)
+{
+    ensure_init();
+    if (s_ed.undo_count <= 0) {
+        ui_status_set(UI_STATUS_INFO, "Nothing to undo.");
+        return;
+    }
+    push_snap(s_ed.redo_stack, &s_ed.redo_count);
+    gt_editor_snap_t snap = s_ed.undo_stack[--s_ed.undo_count];
+    s_ed.undo_stack[s_ed.undo_count].text = NULL;
+    restore_snap(&snap);
+    free(snap.text);
+    ui_status_set(UI_STATUS_INFO, "Undo (%d step%s left).",
+                  s_ed.undo_count, s_ed.undo_count == 1 ? "" : "s");
+}
+
+void gt_editor_action_redo(void)
+{
+    ensure_init();
+    if (s_ed.redo_count <= 0) {
+        ui_status_set(UI_STATUS_INFO, "Nothing to redo.");
+        return;
+    }
+    push_snap(s_ed.undo_stack, &s_ed.undo_count);
+    gt_editor_snap_t snap = s_ed.redo_stack[--s_ed.redo_count];
+    s_ed.redo_stack[s_ed.redo_count].text = NULL;
+    restore_snap(&snap);
+    free(snap.text);
+    ui_status_set(UI_STATUS_INFO, "Redo (%d step%s left).",
+                  s_ed.redo_count, s_ed.redo_count == 1 ? "" : "s");
 }
 
 void gt_editor_action_clear(void)
@@ -2119,6 +2222,13 @@ bool gt_editor_handle_key(int ch)
         case 25: /* Ctrl+Y: Yank (paste) from kill-buffer as per Unix standard */
             gt_editor_action_yank();
             return true;
+        case 26: /* Ctrl+Z: Undo */
+            gt_editor_action_undo();
+            return true;
+        case 28: /* Ctrl+\: Redo */
+        case 30: /* Ctrl+^: Redo */
+            gt_editor_action_redo();
+            return true;
 
         /* Select All: Ctrl+A */
         case 1: /* Ctrl+A */
@@ -2273,6 +2383,7 @@ bool gt_editor_handle_key(int ch)
         case '\n':
         case '\r':
         case KEY_ENTER:
+            push_undo_snapshot();
             if (s_ed.has_selection) {
                 delete_selection();
             }
@@ -2280,6 +2391,7 @@ bool gt_editor_handle_key(int ch)
             return true;
 
         case '\t':
+            push_undo_snapshot();
             if (s_ed.has_selection) {
                 delete_selection();
             }
@@ -2292,6 +2404,7 @@ bool gt_editor_handle_key(int ch)
         case KEY_BACKSPACE:
         case 127:
         case 8:
+            push_undo_snapshot();
             if (s_ed.has_selection) {
                 delete_selection();
                 return true;
@@ -2310,6 +2423,7 @@ bool gt_editor_handle_key(int ch)
             return true;
 
         case KEY_DC: {
+            push_undo_snapshot();
             if (s_ed.has_selection) {
                 delete_selection();
                 return true;
@@ -2331,6 +2445,7 @@ bool gt_editor_handle_key(int ch)
 
     /* Printable ASCII character (0x20 .. 0x7E) */
     if (ch >= 32 && ch <= 126) {
+        push_undo_snapshot();
         if (s_ed.has_selection) {
             delete_selection();
         }
@@ -2345,6 +2460,7 @@ bool gt_editor_handle_key(int ch)
 
     /* Multi-byte UTF-8 lead byte (0xC2 .. 0xF4) */
     if (ch >= 0xC2 && ch <= 0xF4 && ch < KEY_MIN) {
+        push_undo_snapshot();
         if (s_ed.has_selection) {
             delete_selection();
         }

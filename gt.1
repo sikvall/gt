@@ -143,13 +143,19 @@ and Verify Sign
 .RB ( Ctrl+Y ).
 .TP
 .BR Alt+K " \- " Keys
-List Public Keys, List Secret Keys, Search Keys, Import Key, Export Selected,
-Update Key Info, Delete Selected, and Generate Keypair.
+List Public Keys (with health badges:
+.BR [OK] ", " [<30d] ", " [EXP] ", " [REV] ),
+List Secret Keys, Search Keys, Import Key, Export Selected (ASCII Armor or
+Binary), Export Secret Key (Backup, ASCII Armor or Binary), Export Revocation
+Cert, Update Key Info, Delete Selected, and Generate Keypair.
 .TP
 .BR Alt+S " \- " Settings
-GPG Executable Path, Keyserver Config, Display Options, and Color Preferences
-(live-preview switcher across UEI-tema, Turbo Pascal, Arktisk Natt, Field Day,
-Solarized Dark, Dracula, Militärradio, and Ambra CRT).
+Interactive Settings dialog persisted to
+.I ~/.config/gt/settings
+(key=value format): GPG Executable Path, Keyserver Config, Color Theme
+(UEI-tema, Turbo Pascal, Arktisk Natt, Field Day, Solarized Dark, Dracula,
+Militärradio, and Ambra CRT), Wrap Column, Default Buffer (.txt/.md), and
+Default Format (.asc/.gpg).
 .TP
 .BR Alt+H " \- " Help
 Keyboard Shortcuts, Key Management, Editor & Crypto, GPG CLI Guide, and About gt.
@@ -249,6 +255,9 @@ Paste/yank clipboard text at the cursor position (replacing any active selection
 .TP
 .BR Ctrl+K " (" Kill Line ")"
 Unix standard line kill: kills from cursor to end of line (or kills active selection) into the kill-buffer and OS clipboard.
+.TP
+.BR Ctrl+Z " / " Ctrl+^ " (" Undo " / " Redo ")"
+Undo the most recent edit or redo the most recently undone edit (up to 64 snapshots).
 .TP
 .BR Ctrl+L " (" "Toggle .txt / .md" ")"
 Toggle the edit buffer between plain text

@@ -11,8 +11,33 @@
  */
 
 #include "gpg/gpg_cmd.h"
+#include "gpg/gpg_runner.h"
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+
+static char s_gpg_binary[512] = "";
+
+void gt_gpg_set_binary(const char *path)
+{
+    if (!path || path[0] == '\0') {
+        s_gpg_binary[0] = '\0';
+        return;
+    }
+    snprintf(s_gpg_binary, sizeof(s_gpg_binary), "%s", path);
+}
+
+const char *gt_gpg_get_binary(void)
+{
+    if (s_gpg_binary[0] != '\0') {
+        return s_gpg_binary;
+    }
+    const char *env = getenv("GT_GPG_BIN");
+    if (env && env[0] != '\0') {
+        return env;
+    }
+    return "gpg";
+}
 
 /**
  * @brief Convert gt_trust_level_t enum to GPG ownertrust digit (1..5).
@@ -46,6 +71,14 @@ int gt_cmd_build_gen_key(const char *argv[GT_CMD_MAX_ARGS],
                    strcmp(algo, "ECC") == 0);
     int written = 0;
 
+    bool has_pass = (params->passphrase && params->passphrase[0] != '\0');
+    char pass_directive[300];
+    if (has_pass) {
+        snprintf(pass_directive, sizeof(pass_directive), "Passphrase: %s\n", params->passphrase);
+    } else {
+        snprintf(pass_directive, sizeof(pass_directive), "%%no-protection\n");
+    }
+
     if (is_ecc) {
         written = snprintf(stdin_buf, stdin_cap,
                  "Key-Type: EDDSA\n"
@@ -68,7 +101,7 @@ int gt_cmd_build_gen_key(const char *argv[GT_CMD_MAX_ARGS],
                  (params->comment && params->comment[0]) ? params->comment : "",
                  (params->comment && params->comment[0]) ? "\n" : "",
                  expire,
-                 (params->passphrase && params->passphrase[0]) ? "" : "%no-protection\n");
+                 pass_directive);
     } else {
         written = snprintf(stdin_buf, stdin_cap,
                  "Key-Type: %s\n"
@@ -91,22 +124,16 @@ int gt_cmd_build_gen_key(const char *argv[GT_CMD_MAX_ARGS],
                  (params->comment && params->comment[0]) ? params->comment : "",
                  (params->comment && params->comment[0]) ? "\n" : "",
                  expire,
-                 (params->passphrase && params->passphrase[0]) ? "" : "%no-protection\n");
+                 pass_directive);
     }
+    gt_secure_zero(pass_directive, sizeof(pass_directive));
 
     if (written < 0 || (size_t)written >= stdin_cap) {
         return 0;
     }
 
-    /* If passphrase provided, append Passphrase directive */
-    if (params->passphrase && params->passphrase[0]) {
-        char pass_line[256];
-        snprintf(pass_line, sizeof(pass_line), "Passphrase: %s\n", params->passphrase);
-        strncat(stdin_buf, pass_line, stdin_cap - strlen(stdin_buf) - 1);
-    }
-
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--batch";
     argv[argc++] = "--status-fd";
     argv[argc++] = "3";
@@ -123,7 +150,7 @@ int gt_cmd_build_import(const char *argv[GT_CMD_MAX_ARGS], const char *filepath)
     }
 
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--batch";
     argv[argc++] = "--status-fd";
     argv[argc++] = "3";
@@ -143,7 +170,7 @@ int gt_cmd_build_export_keys(const char *argv[GT_CMD_MAX_ARGS],
     }
 
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--batch";
     argv[argc++] = "--status-fd";
     argv[argc++] = "3";
@@ -169,6 +196,45 @@ int gt_cmd_build_export_keys(const char *argv[GT_CMD_MAX_ARGS],
     } else {
         argv[argc++] = "--export";
     }
+
+    for (int i = 0; i < target_count && argc + 1 < GT_CMD_MAX_ARGS; i++) {
+        if (targets[i] && targets[i][0] != '\0') {
+            argv[argc++] = targets[i];
+        }
+    }
+
+    argv[argc] = NULL;
+    return argc;
+}
+
+int gt_cmd_build_export_secret_keys(const char *argv[GT_CMD_MAX_ARGS],
+                                    const char *const targets[], int target_count,
+                                    bool armor, const char *passphrase,
+                                    const char *outfile)
+{
+    if (!argv || !targets || target_count <= 0) {
+        return 0;
+    }
+
+    int argc = 0;
+    argv[argc++] = gt_gpg_get_binary();
+    argv[argc++] = "--batch";
+    argv[argc++] = "--yes";
+    argv[argc++] = "--status-fd";
+    argv[argc++] = "3";
+    argv[argc++] = "--pinentry-mode";
+    argv[argc++] = "loopback";
+    argv[argc++] = "--passphrase";
+    argv[argc++] = passphrase ? passphrase : "";
+
+    if (armor) {
+        argv[argc++] = "--armor";
+    }
+    if (outfile && outfile[0]) {
+        argv[argc++] = "--output";
+        argv[argc++] = outfile;
+    }
+    argv[argc++] = "--export-secret-keys";
 
     for (int i = 0; i < target_count && argc + 1 < GT_CMD_MAX_ARGS; i++) {
         if (targets[i] && targets[i][0] != '\0') {
@@ -217,7 +283,7 @@ int gt_cmd_build_trust_batch(const char *argv[GT_CMD_MAX_ARGS],
     }
 
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--batch";
     argv[argc++] = "--status-fd";
     argv[argc++] = "3";
@@ -247,7 +313,7 @@ int gt_cmd_build_sign_key(const char *argv[GT_CMD_MAX_ARGS],
     }
 
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--batch";
     argv[argc++] = "--yes";
     argv[argc++] = "--status-fd";
@@ -279,7 +345,7 @@ int gt_cmd_build_delete_keys(const char *argv[GT_CMD_MAX_ARGS],
     }
 
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--batch";
     argv[argc++] = "--yes";
 
@@ -323,7 +389,7 @@ int gt_cmd_build_add_uid(const char *argv[GT_CMD_MAX_ARGS],
     }
 
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--batch";
     argv[argc++] = "--pinentry-mode";
     argv[argc++] = "loopback";
@@ -348,7 +414,7 @@ int gt_cmd_build_set_primary_uid(const char *argv[GT_CMD_MAX_ARGS],
     }
 
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--batch";
     argv[argc++] = "--pinentry-mode";
     argv[argc++] = "loopback";
@@ -373,7 +439,7 @@ int gt_cmd_build_revoke_uid(const char *argv[GT_CMD_MAX_ARGS],
     }
 
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--batch";
     argv[argc++] = "--yes";
     argv[argc++] = "--pinentry-mode";
@@ -399,7 +465,7 @@ int gt_cmd_build_set_expire(const char *argv[GT_CMD_MAX_ARGS],
     }
 
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--batch";
     argv[argc++] = "--pinentry-mode";
     argv[argc++] = "loopback";
@@ -428,7 +494,7 @@ int gt_cmd_build_add_subkey(const char *argv[GT_CMD_MAX_ARGS],
     }
 
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--batch";
     argv[argc++] = "--pinentry-mode";
     argv[argc++] = "loopback";
@@ -460,7 +526,7 @@ int gt_cmd_build_revoke(const char *argv[GT_CMD_MAX_ARGS],
              (description && description[0]) ? description : "");
 
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--yes";
     argv[argc++] = "--status-fd";
     argv[argc++] = "3";
@@ -483,7 +549,7 @@ int gt_cmd_build_list_keys(const char *argv[GT_CMD_MAX_ARGS],
     }
 
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--batch";
     argv[argc++] = "--with-colons";
     argv[argc++] = "--fixed-list-mode";
@@ -518,7 +584,7 @@ int gt_cmd_build_encrypt(const char *argv[GT_CMD_MAX_ARGS],
     }
 
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--batch";
     argv[argc++] = "--yes";
     argv[argc++] = "--status-fd";
@@ -578,7 +644,7 @@ int gt_cmd_build_sign_file(const char *argv[GT_CMD_MAX_ARGS],
     }
 
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--batch";
     argv[argc++] = "--yes";
     argv[argc++] = "--pinentry-mode";
@@ -621,7 +687,7 @@ int gt_cmd_build_decrypt(const char *argv[GT_CMD_MAX_ARGS],
     }
 
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--batch";
     argv[argc++] = "--yes";
     argv[argc++] = "--pinentry-mode";
@@ -655,7 +721,7 @@ int gt_cmd_build_sign_msg(const char *argv[GT_CMD_MAX_ARGS],
     }
 
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--batch";
     argv[argc++] = "--yes";
     argv[argc++] = "--pinentry-mode";
@@ -694,7 +760,7 @@ int gt_cmd_build_verify_msg(const char *argv[GT_CMD_MAX_ARGS],
     }
 
     int argc = 0;
-    argv[argc++] = "gpg";
+    argv[argc++] = gt_gpg_get_binary();
     argv[argc++] = "--batch";
     argv[argc++] = "--status-fd";
     argv[argc++] = "3";

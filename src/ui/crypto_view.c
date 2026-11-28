@@ -20,6 +20,7 @@
 #include "ui/utf8_util.h"
 #include "model/key.h"
 #include "gpg/gpg_ops.h"
+#include "gpg/gpg_runner.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -360,7 +361,7 @@ void gt_crypto_action_encrypt(void)
     }
 
     if (!confirmed) {
-        memset(passphrase, 0, sizeof(passphrase));
+        gt_secure_zero(passphrase, sizeof(passphrase));
         free(sel_text);
         gt_keyring_free(&pub_ring);
         gt_keyring_free(&sec_ring);
@@ -411,7 +412,7 @@ void gt_crypto_action_encrypt(void)
                                    err_str, sizeof(err_str));
     }
 
-    memset(passphrase, 0, sizeof(passphrase));
+    gt_secure_zero(passphrase, sizeof(passphrase));
     free(plain);
     gt_keyring_free(&pub_ring);
     gt_keyring_free(&sec_ring);
@@ -567,7 +568,7 @@ void gt_crypto_action_decrypt(void)
     }
 
     if (!confirmed) {
-        memset(passphrase, 0, sizeof(passphrase));
+        gt_secure_zero(passphrase, sizeof(passphrase));
         free(cipher_buf);
         ui_status_set(UI_STATUS_INFO, "Decryption cancelled.");
         return;
@@ -585,7 +586,7 @@ void gt_crypto_action_decrypt(void)
                                           sig_summary, sizeof(sig_summary),
                                           cmd_str, sizeof(cmd_str),
                                           err_str, sizeof(err_str));
-    memset(passphrase, 0, sizeof(passphrase));
+    gt_secure_zero(passphrase, sizeof(passphrase));
     free(cipher_buf);
 
     if (ok && plain) {
@@ -801,7 +802,7 @@ void gt_crypto_action_sign(void)
     }
 
     if (!confirmed) {
-        memset(passphrase, 0, sizeof(passphrase));
+        gt_secure_zero(passphrase, sizeof(passphrase));
         gt_keyring_free(&sec_ring);
         ui_status_set(UI_STATUS_INFO, "Signing cancelled.");
         return;
@@ -823,7 +824,7 @@ void gt_crypto_action_sign(void)
                                 err_str, sizeof(err_str));
     }
 
-    memset(passphrase, 0, sizeof(passphrase));
+    gt_secure_zero(passphrase, sizeof(passphrase));
     free(plain);
     gt_keyring_free(&sec_ring);
 
@@ -1421,7 +1422,7 @@ void gt_crypto_action_encrypt_file(void)
     }
 
     if (!confirmed) {
-        memset(passphrase, 0, sizeof(passphrase));
+        gt_secure_zero(passphrase, sizeof(passphrase));
         gt_keyring_free(&pub_ring);
         gt_keyring_free(&sec_ring);
         free(infile);
@@ -1457,7 +1458,7 @@ void gt_crypto_action_encrypt_file(void)
                                         "Save Encrypted File As",
                                         "*", default_out);
     if (!outfile) {
-        memset(passphrase, 0, sizeof(passphrase));
+        gt_secure_zero(passphrase, sizeof(passphrase));
         gt_keyring_free(&pub_ring);
         gt_keyring_free(&sec_ring);
         free(infile);
@@ -1492,7 +1493,7 @@ void gt_crypto_action_encrypt_file(void)
                                   sig_err, sizeof(sig_err));
     }
 
-    memset(passphrase, 0, sizeof(passphrase));
+    gt_secure_zero(passphrase, sizeof(passphrase));
     gt_keyring_free(&pub_ring);
     gt_keyring_free(&sec_ring);
 
@@ -1632,7 +1633,7 @@ void gt_crypto_action_decrypt_file(void)
     }
 
     if (!confirmed) {
-        memset(passphrase, 0, sizeof(passphrase));
+        gt_secure_zero(passphrase, sizeof(passphrase));
         free(infile);
         ui_status_set(UI_STATUS_INFO, "File decryption cancelled.");
         return;
@@ -1651,7 +1652,7 @@ void gt_crypto_action_decrypt_file(void)
                                         "Save Decrypted File As",
                                         "*", default_out);
     if (!outfile) {
-        memset(passphrase, 0, sizeof(passphrase));
+        gt_secure_zero(passphrase, sizeof(passphrase));
         free(infile);
         ui_status_set(UI_STATUS_INFO, "File decryption cancelled.");
         return;
@@ -1665,7 +1666,7 @@ void gt_crypto_action_decrypt_file(void)
                                   cmd_str, sizeof(cmd_str),
                                   err_str, sizeof(err_str));
 
-    memset(passphrase, 0, sizeof(passphrase));
+    gt_secure_zero(passphrase, sizeof(passphrase));
 
     if (ok) {
         if (sig_summary[0] != '\0') {
@@ -1885,7 +1886,7 @@ void gt_crypto_action_sign_file(void)
     }
 
     if (!confirmed) {
-        memset(passphrase, 0, sizeof(passphrase));
+        gt_secure_zero(passphrase, sizeof(passphrase));
         gt_keyring_free(&sec_ring);
         free(infile);
         ui_status_set(UI_STATUS_INFO, "File signing cancelled.");
@@ -1901,7 +1902,7 @@ void gt_crypto_action_sign_file(void)
                                         "Save Signature File As",
                                         "*", default_out);
     if (!outfile) {
-        memset(passphrase, 0, sizeof(passphrase));
+        gt_secure_zero(passphrase, sizeof(passphrase));
         gt_keyring_free(&sec_ring);
         free(infile);
         ui_status_set(UI_STATUS_INFO, "File signing cancelled.");
@@ -1915,7 +1916,7 @@ void gt_crypto_action_sign_file(void)
                                cmd_str, sizeof(cmd_str),
                                err_str, sizeof(err_str));
 
-    memset(passphrase, 0, sizeof(passphrase));
+    gt_secure_zero(passphrase, sizeof(passphrase));
     gt_keyring_free(&sec_ring);
 
     if (ok) {

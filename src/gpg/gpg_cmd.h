@@ -27,6 +27,22 @@
 #define GT_CMD_MAX_ARGS 128
 
 /**
+ * @brief Configure the GPG executable path used by all command builders.
+ *
+ * Passing NULL or "" resets to the default ("gpg" or $GT_GPG_BIN).
+ *
+ * @param[in] path Path or binary name for GnuPG (e.g. "/usr/bin/gpg").
+ */
+void gt_gpg_set_binary(const char *path);
+
+/**
+ * @brief Retrieve the currently configured GPG executable path.
+ *
+ * @return Non-empty null-terminated binary path string.
+ */
+const char *gt_gpg_get_binary(void);
+
+/**
  * @brief Parameters for creating a new GPG keypair.
  */
 typedef struct {
@@ -89,6 +105,22 @@ int gt_cmd_build_export(const char *argv[GT_CMD_MAX_ARGS],
 int gt_cmd_build_export_keys(const char *argv[GT_CMD_MAX_ARGS],
                              const char *const targets[], int target_count,
                              bool is_secret, bool armor, const char *outfile);
+
+/**
+ * @brief Build argument vector to export secret key(s) for backup with passphrase.
+ *
+ * @param[out] argv         Argument vector buffer.
+ * @param[in]  targets      Array of secret key fingerprints or key IDs.
+ * @param[in]  target_count Number of entries in targets.
+ * @param[in]  armor        True for ASCII-armored (.asc), false for binary (.gpg).
+ * @param[in]  passphrase   Optional secret key passphrase (NULL or "" if unprotected).
+ * @param[in]  outfile      Destination backup file path.
+ * @return Number of arguments populated.
+ */
+int gt_cmd_build_export_secret_keys(const char *argv[GT_CMD_MAX_ARGS],
+                                    const char *const targets[], int target_count,
+                                    bool armor, const char *passphrase,
+                                    const char *outfile);
 
 /**
  * @brief Build argument vector and payload to set owner trust on one key.

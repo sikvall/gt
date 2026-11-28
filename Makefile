@@ -36,6 +36,7 @@ TEST_TARGET     := $(BIN_DIR)/test_suite
 MANPAGE         := gt.1
 
 SRCS            := $(SRC_DIR)/main.c \
+                   $(SRC_DIR)/config.c \
                    $(SRC_DIR)/model/key.c \
                    $(SRC_DIR)/gpg/gpg_runner.c \
                    $(SRC_DIR)/gpg/gpg_cmd.c \
@@ -50,11 +51,13 @@ SRCS            := $(SRC_DIR)/main.c \
                    $(SRC_DIR)/ui/key_view.c \
                    $(SRC_DIR)/ui/editor.c \
                    $(SRC_DIR)/ui/crypto_view.c \
+                   $(SRC_DIR)/ui/settings_view.c \
                    $(SRC_DIR)/ui/help_view.c
 
 OBJS            := $(SRCS:.c=.o)
 
 TEST_SRCS       := $(TESTS_DIR)/test_main.c \
+                   $(SRC_DIR)/config.c \
                    $(SRC_DIR)/model/key.c \
                    $(SRC_DIR)/gpg/gpg_runner.c \
                    $(SRC_DIR)/gpg/gpg_cmd.c \
@@ -69,6 +72,7 @@ TEST_SRCS       := $(TESTS_DIR)/test_main.c \
                    $(SRC_DIR)/ui/key_view.c \
                    $(SRC_DIR)/ui/editor.c \
                    $(SRC_DIR)/ui/crypto_view.c \
+                   $(SRC_DIR)/ui/settings_view.c \
                    $(SRC_DIR)/ui/help_view.c
 
 TEST_OBJS       := $(TEST_SRCS:.c=.o)
