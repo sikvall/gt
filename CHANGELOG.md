@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Changed the edit buffer default format to plain text (`.txt`) instead of `.md`; added `Ctrl+L` inside the editor to toggle between `.txt` and `.md` (with automatic `.md` detection when opening Markdown files).
 - Reassigned **Encrypt Message** shortcut from `Ctrl+E` to `Ctrl+R` across the menu, editor, Key Manager, and welcome screen to resolve the conflict with `Ctrl+E` (End-of-Line navigation in the editor) while preserving `Ctrl+C` as Copy.
 - Message menu operations (`Encrypt Message`, `Decrypt Message`, `Sign Message`) now bypass the file dialogue and operate directly on the active Markdown editor buffer. When the buffer is empty or unencrypted, `gt` activates the editor for typing rather than prompting with a file picker. File-based cryptography is cleanly isolated to the `File` menu.
 - Renamed the top-level `Crypto` menu to `Message` (`Alt+M`), with hotkey `Alt+M` providing direct dropdown access (`File`, `Message`, `Keys`, `Settings`, `Help`).
@@ -17,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replaced raw expiration string entry when creating/updating keys with an interactive **Expiration Date Picker** featuring presets (`30d`, `90d`, `6m`, `1y`, `2y`, `5y`, `Never`, `Custom Date`), live `YYYY-MM-DD` calendar calculation, keyboard date stepping (`Arrows` day, `[ ]` month, `< >` year), strict calendar/leap-year validation, and RSA (2048/3072/4096) + Ed25519/Cv25519 algorithm selection.
 
 ### Added
+- Added OS system clipboard synchronization (`wl-copy` on Wayland, `xclip`/`xsel` on X11, plus OSC 52 terminal escape sequences) on editor Copy (`Ctrl+C`), Cut (`Ctrl+X`), and Kill (`Ctrl+K`) so copied text can be pasted directly into external applications.
+- Added an **Unsaved Changes confirmation prompt (`Are you sure? [y/n]`)** (`gt_editor_confirm_discard`) whenever an action risks losing unsaved editor modifications: exiting the editor (`Esc` / `[Esc]Close`), creating a new message (`Ctrl+N`), opening another file (`Ctrl+O`), or quitting `gt` (`F10` / `F12` / `Ctrl+Q` / `Alt+X` / `File -> Exit`).
 - Added interactive checkboxes (`ui_draw_checkbox`) to the **Encrypt File** dialog (`File -> Encrypt File...`):
   - **Format checkboxes**: Toggle between `[x] ASCII Armor (.asc)` and `[ ] Binary (.gpg)` output via keyboard (`Space`) or mouse click.
   - **Signing checkboxes**: Independently toggle `[x] Sign File (inline)` (`--sign`) and/or `[x] Detached Signature` (`--detach-sign`), automatically generating a companion detached signature file alongside the encrypted output when enabled.
@@ -51,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Mouse click support across top-bar menus, dropdown menu choices, bottom status-bar shortcuts, and Key Manager rows/actions (`ui_menu_handle_mouse`, `gt_key_view_handle_mouse`).
 
 ### Fixed
+- Fixed welcome screen box text overflowing into the vertical border line (`draw_welcome_dialog` in `src/main.c`) by widening the welcome box and clamping all centered lines within the interior width.
+- Fixed `Ctrl+V` paste/yank being swallowed by the POSIX TTY `VLNEXT`/`IEXTEN` line discipline in Linux terminals (`src/main.c`), and unified `Ctrl+V` and `Ctrl+Y` to execute the exact same paste/yank path in the editor.
 - Fixed truncated GPG error diagnostics when encrypting/signing or performing key operations by replacing single-line truncated error text with a full multi-line, word-wrapped, scrollable GPG output modal (`ui_show_result_modal`), so multi-line warnings and trailing fatal GPG error lines are never cut off.
 - Fixed "unusable public key" errors during Encrypt & Sign by parsing whole-key usable capability flags (`usable_encrypt` / `usable_sign` from uppercase `E`/`S` colon records in `gpg_parse.c`), automatically hiding expired, revoked, disabled, or sign-only keys from the Encrypt recipient picker (and unusable secret keys from the Sign picker), keeping the default recipient visibly marked (`[>]`) when tabbing to `Also Sign:` / `Passphrase:`, and passing `--local-user` instead of `--default-key` so stale `gpg.conf` `local-user` directives cannot override the chosen signing key.
 - Fixed File Dialog selection highlight color bleeding onto rows and controls below the active selection bar caused by `attroff(COLOR_PAIR(...))` clearing `stdscr` color pair state back to `COLOR_PAIR(0)` instead of restoring `UI_COLOR_PAIR_WINDOW`; also added mouse click/double-click support inside the File Dialog.

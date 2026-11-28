@@ -28,6 +28,8 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <string.h>
+#include <termios.h>
+#include <unistd.h>
 #include <curses.h>
 
 /**
@@ -65,12 +67,12 @@ static void draw_welcome_dialog(const ui_layout_t *layout)
         return;
     }
 
-    int box_width  = 64;
+    int box_width  = (layout->cols >= 74) ? 72 : (layout->cols - 2);
     int box_height = 12;
     int box_x = (layout->cols - box_width) / 2;
     int box_y = layout->client_top + (layout->client_height - box_height) / 2;
 
-    if (box_x < 1 || box_y < layout->client_top) {
+    if (box_width < 20 || box_x < 1 || box_y < layout->client_top) {
         return;
     }
 
@@ -78,26 +80,39 @@ static void draw_welcome_dialog(const ui_layout_t *layout)
     ui_draw_framed_box(box_y, box_x, box_height, box_width,
                        " gt - GPG Text User Interface ", true);
 
+    int inner_w = box_width - 4; /* 1 border + 1 padding space on each side */
+
     char ver_buf[64];
     snprintf(ver_buf, sizeof(ver_buf), "Version %s", GT_VERSION_STRING);
-    int ver_x = box_x + (box_width - (int)strlen(ver_buf)) / 2;
+    int ver_len = (int)strlen(ver_buf);
+    if (ver_len > inner_w) ver_len = inner_w;
+    int ver_x = box_x + (box_width - ver_len) / 2;
     attrset(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
-    mvaddstr(box_y + 2, ver_x, ver_buf);
+    mvaddnstr(box_y + 2, ver_x, ver_buf, inner_w);
 
-    const char *msg1 = "Enter / Ctrl+N: Open Markdown Editor  |  Ctrl+O: Open File";
-    const char *msg2 = "Ctrl+R: Encrypt | Ctrl+D: Decrypt | Ctrl+B: Sign | Ctrl+Y: Verify";
-    const char *msg3 = "Alt+K: Key Manager  |  Alt+S -> C: Color Themes";
-    const char *msg4 = "Watch the 'GPG $' bar below to learn GPG commands!";
+    const char *msgs[4] = {
+        "Enter / Ctrl+N: Open Editor (.txt/.md)  |  Ctrl+O: Open File",
+        "Ctrl+R: Encrypt | Ctrl+D: Decrypt | Ctrl+B: Sign | Ctrl+Y: Verify",
+        "Alt+K: Key Manager  |  Alt+S -> C: Color Themes",
+        "Watch the 'GPG $' bar below to learn GPG commands!"
+    };
     const char *msg5 = "F9 / Ctrl+T: Menu  |  F1 / Ctrl+G: Help  |  F10 / F12: Quit";
 
     attrset(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
-    mvaddstr(box_y + 4, box_x + (box_width - (int)strlen(msg1)) / 2, msg1);
-    mvaddstr(box_y + 5, box_x + (box_width - (int)strlen(msg2)) / 2, msg2);
-    mvaddstr(box_y + 6, box_x + (box_width - (int)strlen(msg3)) / 2, msg3);
-    mvaddstr(box_y + 7, box_x + (box_width - (int)strlen(msg4)) / 2, msg4);
+    for (int i = 0; i < 4; i++) {
+        int mlen = (int)strlen(msgs[i]);
+        if (mlen > inner_w) mlen = inner_w;
+        int mx = box_x + (box_width - mlen) / 2;
+        if (mx < box_x + 2) mx = box_x + 2;
+        mvaddnstr(box_y + 4 + i, mx, msgs[i], inner_w);
+    }
 
     attrset(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
-    mvaddstr(box_y + 9, box_x + (box_width - (int)strlen(msg5)) / 2, msg5);
+    int m5len = (int)strlen(msg5);
+    if (m5len > inner_w) m5len = inner_w;
+    int m5x = box_x + (box_width - m5len) / 2;
+    if (m5x < box_x + 2) m5x = box_x + 2;
+    mvaddnstr(box_y + 9, m5x, msg5, inner_w);
     attrset(COLOR_PAIR(UI_COLOR_PAIR_DEFAULT));
 }
 
@@ -111,6 +126,10 @@ static bool handle_menu_action(ui_menu_action_t action)
 {
     switch (action) {
         case MENU_ACTION_FILE_EXIT:
+            if (!gt_editor_confirm_discard("Quit gt and discard unsaved editor changes?")) {
+                ui_status_set(UI_STATUS_INFO, "Exit cancelled (unsaved changes kept).");
+                return true;
+            }
             return false;
 
         case MENU_ACTION_FILE_NEW:
@@ -265,6 +284,25 @@ int main(int argc, char *argv[])
     noecho();
     keypad(stdscr, TRUE);
     curs_set(0);
+
+    /*
+     * Explicitly disable POSIX extended input processing (IEXTEN / VLNEXT)
+     * so the Linux TTY driver never intercepts Ctrl+V (0x16) as literal-next.
+     */
+    struct termios orig_tio;
+    bool have_orig_tio = (isatty(STDIN_FILENO) && tcgetattr(STDIN_FILENO, &orig_tio) == 0);
+    if (have_orig_tio) {
+        struct termios raw_tio = orig_tio;
+        raw_tio.c_lflag &= ~(tcflag_t)IEXTEN;
+        raw_tio.c_iflag &= ~(tcflag_t)(IXON | IXOFF);
+#ifdef VLNEXT
+        raw_tio.c_cc[VLNEXT] = _POSIX_VDISABLE;
+#endif
+#ifdef VDISCARD
+        raw_tio.c_cc[VDISCARD] = _POSIX_VDISABLE;
+#endif
+        tcsetattr(STDIN_FILENO, TCSANOW, &raw_tio);
+    }
     mousemask(ALL_MOUSE_EVENTS | REPORT_MOUSE_POSITION, NULL);
     mouseinterval(100);
 
@@ -328,7 +366,11 @@ int main(int argc, char *argv[])
 
         /* Direct global exit shortcut: Ctrl+Q (ASCII 17) */
         if (ch == 17) {
-            break;
+            if (gt_editor_confirm_discard("Quit gt and discard unsaved editor changes?")) {
+                break;
+            }
+            ui_status_set(UI_STATUS_INFO, "Exit cancelled (unsaved changes kept).");
+            continue;
         }
 
         /* Handle mouse clicks on top menu bar, dropdown items, status bar & views */
@@ -355,7 +397,11 @@ int main(int argc, char *argv[])
                         if (rel < 8) {
                             ui_menu_activate(0);
                         } else if (rel >= 10 && rel < 23) {
-                            running = false;
+                            if (gt_editor_confirm_discard("Quit gt and discard unsaved editor changes?")) {
+                                running = false;
+                            } else {
+                                ui_status_set(UI_STATUS_INFO, "Exit cancelled (unsaved changes kept).");
+                            }
                         } else if (rel >= 25) {
                             gt_help_show(GT_HELP_TOPIC_SHORTCUTS);
                         }
@@ -423,6 +469,9 @@ int main(int argc, char *argv[])
 
     /* 6. Clean up editor memory and ncurses environment before returning to shell */
     gt_editor_free();
+    if (have_orig_tio) {
+        tcsetattr(STDIN_FILENO, TCSANOW, &orig_tio);
+    }
     curs_set(1);
     endwin();
 

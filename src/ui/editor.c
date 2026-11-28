@@ -18,9 +18,15 @@
 #include "ui/utf8_util.h"
 
 #include <ctype.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #include <curses.h>
 
 #ifndef KEY_SUP
@@ -46,6 +52,7 @@ typedef struct {
     bool is_initialized;     /**< True once initial line array is allocated */
     bool is_open;            /**< True when editor occupies client workspace */
     bool is_modified;        /**< True when buffer has unsaved changes */
+    bool markdown_mode;      /**< False = plain text (.txt, default), True = Markdown (.md) */
     char filepath[512];      /**< Associated file path, or "" if untitled */
     char **lines;            /**< Dynamic array of null-terminated UTF-8 lines */
     int line_count;          /**< Active line count (always >= 1 when initialized) */
@@ -364,6 +371,7 @@ void gt_editor_init(void)
     free_all_lines();
     s_ed.filepath[0] = '\0';
     s_ed.is_modified = false;
+    s_ed.markdown_mode = false; /* Default to plain text (.txt) */
     s_ed.cur_row = 0;
     s_ed.cur_col_byte = 0;
     s_ed.scroll_row = 0;
@@ -427,9 +435,114 @@ bool gt_editor_is_modified(void)
     return s_ed.is_modified;
 }
 
+bool gt_editor_confirm_discard(const char *action_desc)
+{
+    if (!s_ed.is_modified) {
+        return true;
+    }
+    /* Headless unit tests (no ncurses screen) proceed without blocking on getch() */
+    if (!stdscr) {
+        return true;
+    }
+
+    int win_w = (COLS > 60) ? 58 : (COLS - 2);
+    int win_h = 9;
+    int win_x = (COLS - win_w) / 2;
+    int win_y = (LINES - win_h) / 2;
+    if (win_x < 0) win_x = 0;
+    if (win_y < 0) win_y = 0;
+
+    int active_btn = 1; /* Default to [ No (n) ] to prevent accidental data loss */
+    bool confirmed = false;
+
+    curs_set(0);
+    while (1) {
+        ui_draw_framed_box(win_y, win_x, win_h, win_w, " Unsaved Changes ", true);
+
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
+        char line1[128];
+        gt_utf8_format_col(action_desc && action_desc[0]
+                           ? action_desc
+                           : "You have unsaved changes in the editor.",
+                           win_w - 6, false, line1, sizeof(line1));
+        mvaddstr(win_y + 2, win_x + 3, line1);
+
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_LABEL) | A_BOLD);
+        const char *prompt = "Unsaved edits will be lost. Are you sure? [y/n]";
+        int pcols = gt_utf8_display_width(prompt);
+        int px = win_x + ((pcols < win_w - 4) ? ((win_w - pcols) / 2) : 2);
+        mvaddstr(win_y + 4, px, prompt);
+
+        int btn_y = win_y + win_h - 2;
+        int yes_x = 0, no_x = 0;
+        ui_draw_ok_cancel_buttons(btn_y, win_x, win_w,
+                                  "[  Yes (y)  ]", "[  No  (n)  ]",
+                                  active_btn, &yes_x, &no_x);
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_DEFAULT));
+        refresh();
+
+        int ch = getch();
+        if (ch == 'y' || ch == 'Y') {
+            confirmed = true;
+            break;
+        }
+        if (ch == 'n' || ch == 'N' || ch == 27) {
+            confirmed = false;
+            break;
+        }
+        if (ch == KEY_LEFT || ch == KEY_RIGHT || ch == '\t' || ch == KEY_BTAB) {
+            active_btn = (active_btn == 0) ? 1 : 0;
+            continue;
+        }
+        if (ch == '\n' || ch == '\r' || ch == KEY_ENTER || ch == ' ') {
+            confirmed = (active_btn == 0);
+            break;
+        }
+        if (ch == KEY_MOUSE) {
+            MEVENT mev;
+            if (getmouse(&mev) == OK &&
+                (mev.bstate & (BUTTON1_CLICKED | BUTTON1_PRESSED | BUTTON1_DOUBLE_CLICKED)) &&
+                mev.y == btn_y) {
+                if (mev.x >= yes_x && mev.x < yes_x + 13) {
+                    confirmed = true;
+                    break;
+                }
+                if (mev.x >= no_x && mev.x < no_x + 13) {
+                    confirmed = false;
+                    break;
+                }
+            }
+        }
+    }
+
+    return confirmed;
+}
+
 const char *gt_editor_get_filepath(void)
 {
     return s_ed.filepath;
+}
+
+bool gt_editor_is_markdown_mode(void)
+{
+    return s_ed.markdown_mode;
+}
+
+void gt_editor_set_markdown_mode(bool enabled)
+{
+    s_ed.markdown_mode = enabled;
+}
+
+void gt_editor_toggle_markdown_mode(void)
+{
+    s_ed.markdown_mode = !s_ed.markdown_mode;
+    if (s_ed.markdown_mode) {
+        ui_status_set(UI_STATUS_INFO,
+                      "Editor format: Markdown (.md) - syntax highlighting on (Ctrl+L for .txt).");
+    } else {
+        ui_status_set(UI_STATUS_INFO,
+                      "Editor format: Plain Text (.txt) (Ctrl+L to switch to .md).");
+    }
 }
 
 bool gt_editor_set_text(const char *text, size_t len)
@@ -543,6 +656,14 @@ bool gt_editor_load_file(const char *filepath)
     if (ok) {
         snprintf(s_ed.filepath, sizeof(s_ed.filepath), "%s", filepath);
         s_ed.is_modified = false;
+        const char *dot = strrchr(filepath, '.');
+        if (dot && (strcasecmp(dot, ".md") == 0 ||
+                    strcasecmp(dot, ".markdown") == 0 ||
+                    strcasecmp(dot, ".mkd") == 0)) {
+            s_ed.markdown_mode = true;
+        } else {
+            s_ed.markdown_mode = false;
+        }
     }
     return ok;
 }
@@ -579,6 +700,10 @@ bool gt_editor_save_file(const char *filepath)
 
 void gt_editor_action_new(void)
 {
+    if (!gt_editor_confirm_discard("Start a new empty message?")) {
+        ui_status_set(UI_STATUS_INFO, "New message cancelled (unsaved changes kept).");
+        return;
+    }
     gt_editor_init();
     s_ed.is_open = true;
     ui_status_set(UI_STATUS_INFO,
@@ -587,6 +712,10 @@ void gt_editor_action_new(void)
 
 void gt_editor_action_open(void)
 {
+    if (!gt_editor_confirm_discard("Open another file and replace current buffer?")) {
+        ui_status_set(UI_STATUS_INFO, "Open file cancelled (unsaved changes kept).");
+        return;
+    }
     char *path = gt_file_dialog_show(GT_FILE_DIALOG_OPEN,
                                      "Open Markdown / PGP Message File", "*", "");
     if (!path) {
@@ -606,8 +735,8 @@ void gt_editor_action_open(void)
 void gt_editor_action_save(void)
 {
     ensure_init();
-    /* Suggest .asc when buffer starts with PGP armor, otherwise .md */
-    const char *def_name = "message.md";
+    /* Suggest .asc for PGP armor, .md when in Markdown mode, otherwise .txt (default) */
+    const char *def_name = s_ed.markdown_mode ? "message.md" : "message.txt";
     if (s_ed.filepath[0] != '\0') {
         const char *slash = strrchr(s_ed.filepath, '/');
         def_name = slash ? (slash + 1) : s_ed.filepath;
@@ -781,10 +910,153 @@ bool gt_editor_has_selection(void)
     return s_ed.has_selection;
 }
 
+/**
+ * @brief Write data to stdin of an external clipboard helper (wl-copy, xclip, xsel).
+ *
+ * Redirects child stdout/stderr to /dev/null so background clipboard daemons
+ * never corrupt ncurses output or hold terminal pipes open.
+ */
+static bool pipe_to_clipboard_cmd(const char *const argv[], const char *data, size_t len)
+{
+    int pfd[2];
+    if (pipe(pfd) != 0) {
+        return false;
+    }
+
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(pfd[0]);
+        close(pfd[1]);
+        return false;
+    }
+
+    if (pid == 0) {
+        dup2(pfd[0], STDIN_FILENO);
+        close(pfd[0]);
+        close(pfd[1]);
+
+        int devnull = open("/dev/null", O_RDWR);
+        if (devnull >= 0) {
+            dup2(devnull, STDOUT_FILENO);
+            dup2(devnull, STDERR_FILENO);
+            if (devnull > STDERR_FILENO) {
+                close(devnull);
+            }
+        }
+        execvp(argv[0], (char *const *)argv);
+        _exit(127);
+    }
+
+    close(pfd[0]);
+    void (*prev_pipe)(int) = signal(SIGPIPE, SIG_IGN);
+    size_t sent = 0;
+    while (sent < len) {
+        ssize_t nw = write(pfd[1], data + sent, len - sent);
+        if (nw < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        sent += (size_t)nw;
+    }
+    close(pfd[1]);
+    signal(SIGPIPE, prev_pipe);
+
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) break;
+    }
+    return (WIFEXITED(status) && WEXITSTATUS(status) == 0);
+}
+
+/**
+ * @brief Emit an OSC 52 terminal clipboard escape sequence (works locally & over SSH).
+ */
+static void emit_osc52_clipboard(const char *data, size_t len)
+{
+    if (!isatty(STDOUT_FILENO) || !data || len == 0) {
+        return;
+    }
+    /* Cap payload at 64 KiB to stay safely within terminal OSC 52 limits */
+    if (len > 65536) {
+        len = 65536;
+    }
+
+    static const char b64[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    size_t b64_len = ((len + 2) / 3) * 4;
+    size_t total = 7 + b64_len + 1; /* "\033]52;c;" + b64 + "\007" */
+    char *seq = (char *)malloc(total);
+    if (!seq) {
+        return;
+    }
+
+    size_t pos = 0;
+    memcpy(seq, "\033]52;c;", 7);
+    pos = 7;
+
+    for (size_t i = 0; i < len; i += 3) {
+        unsigned int v = ((unsigned int)(unsigned char)data[i]) << 16;
+        if (i + 1 < len) v |= ((unsigned int)(unsigned char)data[i + 1]) << 8;
+        if (i + 2 < len) v |= (unsigned int)(unsigned char)data[i + 2];
+
+        seq[pos++] = b64[(v >> 18) & 0x3F];
+        seq[pos++] = b64[(v >> 12) & 0x3F];
+        seq[pos++] = (i + 1 < len) ? b64[(v >> 6) & 0x3F] : '=';
+        seq[pos++] = (i + 2 < len) ? b64[v & 0x3F] : '=';
+    }
+    seq[pos++] = '\007';
+
+    ssize_t nw = write(STDOUT_FILENO, seq, pos);
+    (void)nw;
+    free(seq);
+}
+
+/**
+ * @brief Synchronize copied/cut text to the OS system clipboard (Wayland, X11, OSC 52).
+ */
+static void sync_to_system_clipboard(const char *text)
+{
+    if (!text || text[0] == '\0') {
+        return;
+    }
+    if (getenv("GT_NO_SYS_CLIPBOARD") != NULL) {
+        return;
+    }
+    /* Skip external clipboard sync during headless/non-interactive unit tests */
+    if (!isatty(STDIN_FILENO) && !isatty(STDOUT_FILENO)) {
+        return;
+    }
+
+    size_t len = strlen(text);
+    bool synced_native = false;
+
+    const char *wl = getenv("WAYLAND_DISPLAY");
+    if (wl && wl[0] != '\0') {
+        const char *wl_argv[] = { "wl-copy", NULL };
+        synced_native = pipe_to_clipboard_cmd(wl_argv, text, len);
+    }
+
+    if (!synced_native) {
+        const char *disp = getenv("DISPLAY");
+        if (disp && disp[0] != '\0') {
+            const char *xclip_argv[] = { "xclip", "-selection", "clipboard", "-in", NULL };
+            synced_native = pipe_to_clipboard_cmd(xclip_argv, text, len);
+            if (!synced_native) {
+                const char *xsel_argv[] = { "xsel", "--clipboard", "--input", NULL };
+                synced_native = pipe_to_clipboard_cmd(xsel_argv, text, len);
+            }
+        }
+    }
+
+    /* Always also emit OSC 52 on interactive TTYs (covers SSH / modern terminals) */
+    emit_osc52_clipboard(text, len);
+}
+
 void gt_editor_action_cut(void)
 {
     ensure_init();
     if (s_ed.has_selection && copy_selection_to_clipboard()) {
+        sync_to_system_clipboard(s_ed.clipboard);
         delete_selection();
         ui_status_set(UI_STATUS_SUCCESS, "Cut selection to clipboard.");
         return;
@@ -799,6 +1071,7 @@ void gt_editor_action_cut(void)
         memcpy(s_ed.clipboard, line, len);
         s_ed.clipboard[len] = '\n';
         s_ed.clipboard[len + 1] = '\0';
+        sync_to_system_clipboard(s_ed.clipboard);
     }
 
     remove_line_at(s_ed.cur_row);
@@ -816,6 +1089,7 @@ void gt_editor_action_copy(void)
     if (s_ed.has_selection && copy_selection_to_clipboard()) {
         s_ed.has_selection = false;
         s_ed.mark_active = false;
+        sync_to_system_clipboard(s_ed.clipboard);
         ui_status_set(UI_STATUS_SUCCESS, "Copied selection to clipboard.");
         return;
     }
@@ -829,6 +1103,7 @@ void gt_editor_action_copy(void)
         memcpy(s_ed.clipboard, line, len);
         s_ed.clipboard[len] = '\n';
         s_ed.clipboard[len + 1] = '\0';
+        sync_to_system_clipboard(s_ed.clipboard);
     }
     ui_status_set(UI_STATUS_INFO, "Copied line %d to clipboard.", s_ed.cur_row + 1);
 }
@@ -879,6 +1154,7 @@ void gt_editor_action_kill_line(void)
 {
     ensure_init();
     if (s_ed.has_selection && copy_selection_to_clipboard()) {
+        sync_to_system_clipboard(s_ed.clipboard);
         delete_selection();
         ui_status_set(UI_STATUS_INFO, "Killed selection.");
         return;
@@ -890,6 +1166,7 @@ void gt_editor_action_kill_line(void)
         /* Kill from cursor to end of line */
         free(s_ed.clipboard);
         s_ed.clipboard = strdup(line + s_ed.cur_col_byte);
+        sync_to_system_clipboard(s_ed.clipboard);
         s_ed.lines[s_ed.cur_row][s_ed.cur_col_byte] = '\0';
         s_ed.is_modified = true;
         ui_status_set(UI_STATUS_INFO, "Killed to end of line.");
@@ -912,16 +1189,7 @@ void gt_editor_action_kill_line(void)
 
 void gt_editor_action_yank(void)
 {
-    ensure_init();
-    if (!s_ed.clipboard || s_ed.clipboard[0] == '\0') {
-        ui_status_set(UI_STATUS_WARN, "Kill buffer is empty.");
-        return;
-    }
-    if (s_ed.has_selection) {
-        delete_selection();
-    }
-    insert_multiline_at_cursor(s_ed.clipboard);
-    ui_status_set(UI_STATUS_INFO, "Yanked.");
+    gt_editor_action_paste();
 }
 
 void gt_editor_action_clear(void)
@@ -1276,22 +1544,24 @@ void gt_editor_render(const ui_layout_t *layout)
     int w   = layout->cols;
 
     /* 1. Draw UEI-tema active framed window */
-    const char *fname = "[Untitled.md]";
+    const char *fname = s_ed.markdown_mode ? "[Untitled.md]" : "[Untitled.txt]";
     if (s_ed.filepath[0] != '\0') {
         const char *slash = strrchr(s_ed.filepath, '/');
         fname = slash ? (slash + 1) : s_ed.filepath;
     }
 
     char title_buf[192];
-    snprintf(title_buf, sizeof(title_buf), " Markdown Editor - %.64s%s ",
+    snprintf(title_buf, sizeof(title_buf), " %s - %.64s%s ",
+             s_ed.markdown_mode ? "Markdown Editor" : "Text Editor",
              fname, s_ed.is_modified ? " [*]" : "");
     ui_draw_framed_box(top, 0, h, w, title_buf, true);
 
-    /* Right-aligned cursor ruler badge on top border */
+    /* Right-aligned cursor ruler & format badge on top border */
     if (layout->is_full_featured) {
         int disp_col = byte_to_display_col(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte) + 1;
         char pos_badge[64];
-        snprintf(pos_badge, sizeof(pos_badge), " [MD] Ln %d/%d, Col %d ",
+        snprintf(pos_badge, sizeof(pos_badge), " [%s] Ln %d/%d, Col %d ",
+                 s_ed.markdown_mode ? "MD" : "TXT",
                  s_ed.cur_row + 1, s_ed.line_count, disp_col);
         int bx = w - (int)strlen(pos_badge) - 2;
         if (bx > 36) {
@@ -1340,9 +1610,15 @@ void gt_editor_render(const ui_layout_t *layout)
 
         const char *line = s_ed.lines[doc_row];
         size_t len = strlen(line);
-        gt_md_line_kind_t kind = gt_editor_classify_md_line(line, in_fence);
-        if (kind == GT_MD_LINE_CODE_FENCE) {
-            in_fence = !in_fence;
+        gt_md_line_kind_t kind = GT_MD_LINE_NORMAL;
+        if (s_ed.markdown_mode) {
+            kind = gt_editor_classify_md_line(line, in_fence);
+            if (kind == GT_MD_LINE_CODE_FENCE) {
+                in_fence = !in_fence;
+            }
+        } else if (strncmp(line, "-----BEGIN PGP ", 15) == 0 ||
+                   strncmp(line, "-----END PGP ", 13) == 0) {
+            kind = GT_MD_LINE_PGP_HEADER;
         }
 
         /* Clear line interior */
@@ -1357,7 +1633,13 @@ void gt_editor_render(const ui_layout_t *layout)
         attr_t *attrs = (len <= 512) ? stack_attrs : (attr_t *)malloc(len * sizeof(attr_t));
         if (!attrs) continue;
 
-        compute_md_line_attrs(line, len, kind, attrs);
+        if (s_ed.markdown_mode || kind == GT_MD_LINE_PGP_HEADER) {
+            compute_md_line_attrs(line, len, kind, attrs);
+        } else {
+            for (size_t i = 0; i < len; i++) {
+                attrs[i] = COLOR_PAIR(UI_COLOR_PAIR_WINDOW);
+            }
+        }
 
         /* Emit UTF-8 codepoints visible inside [scroll_col .. scroll_col + text_w) */
         int cur_col = 0;
@@ -1454,6 +1736,10 @@ bool gt_editor_handle_key(int ch)
                 gt_editor_clear_mark();
                 return true;
             }
+            if (!gt_editor_confirm_discard("Exit editor with unsaved changes?")) {
+                ui_status_set(UI_STATUS_INFO, "Exit editor cancelled (unsaved changes kept).");
+                return true;
+            }
             gt_editor_close();
             ui_status_set(UI_STATUS_INFO,
                           "Editor hidden (buffer kept in memory). Press Enter or Ctrl+N to reopen.");
@@ -1473,6 +1759,9 @@ bool gt_editor_handle_key(int ch)
             return true;
         case 19: /* Ctrl+S */
             gt_editor_action_save();
+            return true;
+        case 12: /* Ctrl+L: Toggle .txt / .md format mode */
+            gt_editor_toggle_markdown_mode();
             return true;
         case 18: /* Ctrl+R: Encrypt Message */
             gt_crypto_action_encrypt();
@@ -1841,6 +2130,10 @@ bool gt_editor_handle_mouse(const ui_layout_t *layout,
         } else if (rel >= 49 && rel <= 56) {
             gt_editor_action_yank();
         } else if (rel >= 57 && rel <= 67) {
+            if (!gt_editor_confirm_discard("Exit editor with unsaved changes?")) {
+                ui_status_set(UI_STATUS_INFO, "Exit editor cancelled (unsaved changes kept).");
+                return true;
+            }
             gt_editor_close();
             ui_status_set(UI_STATUS_INFO, "Editor hidden (buffer kept in memory).");
         }

@@ -88,11 +88,44 @@ bool gt_editor_is_empty(void);
 bool gt_editor_is_modified(void);
 
 /**
+ * @brief Prompt the user ("Are you sure? [y/n]") if the editor has unsaved changes.
+ *
+ * Returns true immediately if the buffer is unmodified (or in headless tests
+ * without an active ncurses screen). Otherwise displays a centered confirmation
+ * modal so accidental data loss is prevented.
+ *
+ * @param[in] action_desc Short description of the destructive/exit action.
+ * @return true if safe to proceed (unmodified or user confirmed 'y'), false to abort.
+ */
+bool gt_editor_confirm_discard(const char *action_desc);
+
+/**
  * @brief Retrieve the currently associated file path (or "" if untitled).
  *
  * @return Null-terminated file path string.
  */
 const char *gt_editor_get_filepath(void);
+
+/**
+ * @brief Check whether the edit buffer is currently in Markdown (.md) mode.
+ *
+ * Defaults to false (plain text .txt mode). Toggle interactively with Ctrl+L.
+ *
+ * @return true for Markdown (.md) mode, false for plain text (.txt) mode.
+ */
+bool gt_editor_is_markdown_mode(void);
+
+/**
+ * @brief Explicitly set editor format mode (.md vs .txt).
+ *
+ * @param[in] enabled True for Markdown (.md), false for plain text (.txt).
+ */
+void gt_editor_set_markdown_mode(bool enabled);
+
+/**
+ * @brief Toggle the edit buffer between plain text (.txt) and Markdown (.md) mode.
+ */
+void gt_editor_toggle_markdown_mode(void);
 
 /**
  * @brief Replace the entire editor buffer with a UTF-8 string.

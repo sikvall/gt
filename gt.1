@@ -216,22 +216,32 @@ Extend the active text selection character by character or line by line (along w
 Click and drag across the editor text viewport to highlight a text range; double-click to select an entire word.
 .TP
 .BR Ctrl+C " (" Copy ")"
-Copy the active selection (or current line if no selection is active) to the clipboard.
+Copy the active selection (or current line if no selection is active) to the
+internal clipboard and synchronize it to the OS system clipboard
+(via
+.BR wl\-copy ", " xclip ", " xsel ", "
+and OSC 52) so it can be pasted into other applications.
 .TP
 .BR Ctrl+X " (" Cut ")"
-Cut the active selection (or current line) to the clipboard.
+Cut the active selection (or current line) to the internal and OS system clipboard.
 .TP
-.BR Ctrl+V " (" Paste ")"
-Paste clipboard text at the cursor position (replacing any active selection).
+.BR Ctrl+V " / " Ctrl+Y " (" Paste " / " Yank ")"
+Paste/yank clipboard text at the cursor position (replacing any active selection).
 .TP
 .BR Ctrl+K " (" Kill Line ")"
-Unix standard line kill: kills from cursor to end of line (or kills active selection) into the kill-buffer.
+Unix standard line kill: kills from cursor to end of line (or kills active selection) into the kill-buffer and OS clipboard.
 .TP
-.BR Ctrl+Y " (" Yank ")"
-Unix standard yank: restores killed text from the kill-buffer at the cursor position.
+.BR Ctrl+L " (" "Toggle .txt / .md" ")"
+Toggle the edit buffer between plain text
+.RB ( .txt ,
+default) and Markdown
+.RB ( .md ,
+live Markdown syntax highlighting).
 .TP
 .B Esc
-Clear the active selection mark or hide the editor back to the welcome screen (keeping buffer contents in memory).
+Clear the active selection mark or hide the editor (prompting
+.B "Are you sure? [y/n]"
+whenever unsaved edits exist).
 .SS Message Operations (Alt+M)
 Message menu operations act directly on the Markdown editor buffer, bypassing file dialogues
 (standalone file operations are located in the File menu):

@@ -1043,6 +1043,33 @@ static void test_markdown_editor(void)
                 "gt_editor_action_yank (Ctrl+Y) restores killed line from kill-buffer");
     free(yanked);
 
+    /* Ctrl+V (ASCII 22) performs identical paste/yank as Ctrl+Y (ASCII 25) */
+    gt_editor_set_text("YankMe\nTail\n", 12);
+    gt_editor_handle_key(1);  /* Home */
+    gt_editor_handle_key(11); /* Ctrl+K kill */
+    gt_editor_handle_key(22); /* Ctrl+V paste/yank */
+    char *ctrlv_res = gt_editor_get_text(NULL);
+    TEST_ASSERT(ctrlv_res != NULL && strcmp(ctrlv_res, "YankMe\nTail\n") == 0,
+                "Ctrl+V (22) pastes/yanks killed text identically to Ctrl+Y (25)");
+    free(ctrlv_res);
+
+    /* Unsaved changes guard returns true when unmodified or headless */
+    TEST_ASSERT(gt_editor_is_modified(), "Editor tracks unsaved changes after edits");
+    TEST_ASSERT(gt_editor_confirm_discard("Test discard check"),
+                "gt_editor_confirm_discard safely returns true in headless test mode");
+
+    /* Default .txt mode and Ctrl+L (12) toggle between .txt and .md */
+    gt_editor_init();
+    gt_editor_open();
+    TEST_ASSERT(!gt_editor_is_markdown_mode(),
+                "Editor defaults to plain text (.txt) mode");
+    gt_editor_handle_key(12); /* Ctrl+L */
+    TEST_ASSERT(gt_editor_is_markdown_mode(),
+                "Ctrl+L (12) toggles editor into Markdown (.md) mode");
+    gt_editor_handle_key(12); /* Ctrl+L */
+    TEST_ASSERT(!gt_editor_is_markdown_mode(),
+                "Ctrl+L (12) toggles editor back to plain text (.txt) mode");
+
     /* 4. Crypto Message Actions Bypass File Dialog on Empty / Non-PGP Buffer */
     gt_editor_action_clear();
     gt_crypto_action_encrypt();
