@@ -519,7 +519,7 @@ bool gt_ops_encrypt_buffer(const char *plaintext, size_t plain_len,
 
     const char *argv[GT_CMD_MAX_ARGS];
     if (gt_cmd_build_encrypt(argv, recipients, recipient_count, true,
-                             signer_fpr, passphrase, NULL) == 0) {
+                             signer_fpr, passphrase, NULL, NULL) == 0) {
         return false;
     }
 
@@ -640,4 +640,84 @@ bool gt_ops_verify_signature(const char *signed_buf, size_t signed_len,
 
     gt_gpg_result_free(&res);
     return valid;
+}
+
+bool gt_ops_encrypt_file(const char *infile, const char *outfile,
+                         const char *const recipients[], int recipient_count,
+                         bool armor, const char *signer_fpr,
+                         const char *passphrase,
+                         char *cmd_out, size_t cmd_cap,
+                         char *err_out, size_t err_cap)
+{
+    if (!infile || !outfile) {
+        return false;
+    }
+    const char *argv[GT_CMD_MAX_ARGS];
+    if (gt_cmd_build_encrypt(argv, recipients, recipient_count, armor,
+                             signer_fpr, passphrase, infile, outfile) == 0) {
+        return false;
+    }
+
+    gt_gpg_result_t res;
+    bool executed = gt_gpg_run(argv, NULL, 0, &res);
+    copy_cmd_and_err(&res, cmd_out, cmd_cap, err_out, err_cap);
+
+    bool success = executed && (res.exit_code == 0);
+    gt_gpg_result_free(&res);
+    return success;
+}
+
+bool gt_ops_decrypt_file(const char *infile, const char *outfile,
+                         const char *passphrase,
+                         char *sig_summary, size_t sig_cap,
+                         char *cmd_out, size_t cmd_cap,
+                         char *err_out, size_t err_cap)
+{
+    if (!infile || !outfile) {
+        return false;
+    }
+    if (sig_summary && sig_cap > 0) sig_summary[0] = '\0';
+
+    const char *argv[GT_CMD_MAX_ARGS];
+    if (gt_cmd_build_decrypt(argv, passphrase, infile, outfile) == 0) {
+        return false;
+    }
+
+    gt_gpg_result_t res;
+    bool executed = gt_gpg_run(argv, NULL, 0, &res);
+    copy_cmd_and_err(&res, cmd_out, cmd_cap, err_out, err_cap);
+
+    bool success = executed && (res.exit_code == 0);
+    if (success && sig_summary && sig_cap > 0 && res.status_buf &&
+        (strstr(res.status_buf, "GOODSIG") || strstr(res.status_buf, "BADSIG") ||
+         strstr(res.status_buf, "ERRSIG"))) {
+        extract_sig_status(res.status_buf, NULL, sig_summary, sig_cap);
+    }
+
+    gt_gpg_result_free(&res);
+    return success;
+}
+
+bool gt_ops_sign_file(const char *infile, const char *outfile,
+                      const char *signer_fpr, bool clearsign, bool armor,
+                      const char *passphrase,
+                      char *cmd_out, size_t cmd_cap,
+                      char *err_out, size_t err_cap)
+{
+    if (!infile || !outfile) {
+        return false;
+    }
+    const char *argv[GT_CMD_MAX_ARGS];
+    if (gt_cmd_build_sign_file(argv, signer_fpr, clearsign, armor,
+                               passphrase, infile, outfile) == 0) {
+        return false;
+    }
+
+    gt_gpg_result_t res;
+    bool executed = gt_gpg_run(argv, NULL, 0, &res);
+    copy_cmd_and_err(&res, cmd_out, cmd_cap, err_out, err_cap);
+
+    bool success = executed && (res.exit_code == 0);
+    gt_gpg_result_free(&res);
+    return success;
 }

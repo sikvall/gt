@@ -254,4 +254,68 @@ bool gt_ops_verify_signature(const char *signed_buf, size_t signed_len,
                              char *summary_out, size_t summary_cap,
                              char *cmd_out, size_t cmd_cap);
 
+/**
+ * @brief 13. Encrypt an existing file on disk to a target file.
+ *
+ * @param[in]  infile          Source file path to encrypt.
+ * @param[in]  outfile         Destination encrypted file path.
+ * @param[in]  recipients      Array of recipient key IDs or fingerprints (NULL if symmetric).
+ * @param[in]  recipient_count Number of recipients (0 for symmetric encryption).
+ * @param[in]  armor           True for ASCII-armored (.asc), false for binary (.gpg).
+ * @param[in]  signer_fpr      Optional secret key fingerprint to also sign (NULL to skip).
+ * @param[in]  passphrase      Optional passphrase (for symmetric or signing key).
+ * @param[out] cmd_out         Optional buffer receiving executed CLI command.
+ * @param[in]  cmd_cap         Capacity of cmd_out.
+ * @param[out] err_out         Optional buffer receiving error details.
+ * @param[in]  err_cap         Capacity of err_out.
+ * @return true on success, false on error.
+ */
+bool gt_ops_encrypt_file(const char *infile, const char *outfile,
+                         const char *const recipients[], int recipient_count,
+                         bool armor, const char *signer_fpr,
+                         const char *passphrase,
+                         char *cmd_out, size_t cmd_cap,
+                         char *err_out, size_t err_cap);
+
+/**
+ * @brief 14. Decrypt an encrypted file on disk to a target file.
+ *
+ * @param[in]  infile          Source encrypted file path (.asc or .gpg).
+ * @param[in]  outfile         Destination decrypted file path.
+ * @param[in]  passphrase      Optional secret key or symmetric passphrase.
+ * @param[out] sig_summary     Optional buffer receiving signature status if signed.
+ * @param[in]  sig_cap         Capacity of sig_summary.
+ * @param[out] cmd_out         Optional buffer receiving executed CLI command.
+ * @param[in]  cmd_cap         Capacity of cmd_out.
+ * @param[out] err_out         Optional buffer receiving error details.
+ * @param[in]  err_cap         Capacity of err_out.
+ * @return true on success, false on error.
+ */
+bool gt_ops_decrypt_file(const char *infile, const char *outfile,
+                         const char *passphrase,
+                         char *sig_summary, size_t sig_cap,
+                         char *cmd_out, size_t cmd_cap,
+                         char *err_out, size_t err_cap);
+
+/**
+ * @brief 15. Sign a file on disk (detached signature or clearsign).
+ *
+ * @param[in]  infile          Source file path to sign.
+ * @param[in]  outfile         Destination signature or signed file path.
+ * @param[in]  signer_fpr      Optional secret key fingerprint (NULL for default).
+ * @param[in]  clearsign       True for --clearsign, false for detached signature.
+ * @param[in]  armor           True for armored ASCII (.asc), false for binary (.sig).
+ * @param[in]  passphrase      Optional secret key passphrase.
+ * @param[out] cmd_out         Optional buffer receiving executed CLI command.
+ * @param[in]  cmd_cap         Capacity of cmd_out.
+ * @param[out] err_out         Optional buffer receiving error details.
+ * @param[in]  err_cap         Capacity of err_out.
+ * @return true on success, false on error.
+ */
+bool gt_ops_sign_file(const char *infile, const char *outfile,
+                      const char *signer_fpr, bool clearsign, bool armor,
+                      const char *passphrase,
+                      char *cmd_out, size_t cmd_cap,
+                      char *err_out, size_t err_cap);
+
 #endif /* GT_GPG_OPS_H */

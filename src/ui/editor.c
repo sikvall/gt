@@ -23,6 +23,22 @@
 #include <string.h>
 #include <curses.h>
 
+#ifndef KEY_SUP
+#  ifdef KEY_SR
+#    define KEY_SUP KEY_SR
+#  else
+#    define KEY_SUP 0623
+#  endif
+#endif
+
+#ifndef KEY_SDOWN
+#  ifdef KEY_SF
+#    define KEY_SDOWN KEY_SF
+#  else
+#    define KEY_SDOWN 0624
+#  endif
+#endif
+
 /**
  * @brief Internal state of the full-screen Markdown editor singleton.
  */
@@ -39,6 +55,11 @@ typedef struct {
     int scroll_row;          /**< Top visible 0-based line index */
     int scroll_col;          /**< Horizontal display-column scroll offset */
     char *clipboard;         /**< Internal UTF-8 clipboard buffer */
+    bool has_selection;      /**< True when a selection range is active */
+    bool mark_active;        /**< True if mark was explicitly anchored with Ctrl+Space */
+    bool mouse_dragging;     /**< True while dragging mouse selection in text viewport */
+    int mark_row;            /**< 0-based anchor line index */
+    size_t mark_col_byte;    /**< Byte offset of anchor within lines[mark_row] */
 } gt_editor_state_t;
 
 static gt_editor_state_t s_ed;
@@ -347,6 +368,11 @@ void gt_editor_init(void)
     s_ed.cur_col_byte = 0;
     s_ed.scroll_row = 0;
     s_ed.scroll_col = 0;
+    s_ed.has_selection = false;
+    s_ed.mark_active = false;
+    s_ed.mouse_dragging = false;
+    s_ed.mark_row = 0;
+    s_ed.mark_col_byte = 0;
     insert_line_at(0, "", 0);
     s_ed.is_initialized = true;
 }
@@ -605,9 +631,166 @@ void gt_editor_action_save(void)
     free(path);
 }
 
+/* ==========================================================================
+ * Selection Range & Clipboard Operations
+ * ========================================================================== */
+
+static void normalize_selection(int *r1, size_t *c1, int *r2, size_t *c2)
+{
+    if (s_ed.mark_row < s_ed.cur_row ||
+        (s_ed.mark_row == s_ed.cur_row && s_ed.mark_col_byte <= s_ed.cur_col_byte)) {
+        *r1 = s_ed.mark_row;
+        *c1 = s_ed.mark_col_byte;
+        *r2 = s_ed.cur_row;
+        *c2 = s_ed.cur_col_byte;
+    } else {
+        *r1 = s_ed.cur_row;
+        *c1 = s_ed.cur_col_byte;
+        *r2 = s_ed.mark_row;
+        *c2 = s_ed.mark_col_byte;
+    }
+    if (*r1 < 0) *r1 = 0;
+    if (*r2 >= s_ed.line_count) *r2 = s_ed.line_count - 1;
+    size_t l1 = strlen(s_ed.lines[*r1]);
+    size_t l2 = strlen(s_ed.lines[*r2]);
+    if (*c1 > l1) *c1 = l1;
+    if (*c2 > l2) *c2 = l2;
+}
+
+static bool is_pos_selected(int row, size_t byte_idx)
+{
+    if (!s_ed.has_selection) return false;
+    int r1, r2;
+    size_t c1, c2;
+    normalize_selection(&r1, &c1, &r2, &c2);
+    if (r1 == r2 && c1 == c2) return false;
+
+    if (row > r1 && row < r2) return true;
+    if (row == r1 && row == r2) return (byte_idx >= c1 && byte_idx < c2);
+    if (row == r1 && row < r2) return (byte_idx >= c1);
+    if (row > r1 && row == r2) return (byte_idx < c2);
+    return false;
+}
+
+static bool copy_selection_to_clipboard(void)
+{
+    if (!s_ed.has_selection) return false;
+    int r1, r2;
+    size_t c1, c2;
+    normalize_selection(&r1, &c1, &r2, &c2);
+    if (r1 == r2 && c1 == c2) return false;
+
+    size_t total = 0;
+    if (r1 == r2) {
+        total = c2 - c1;
+    } else {
+        total = strlen(s_ed.lines[r1]) - c1 + 1; /* + '\n' */
+        for (int r = r1 + 1; r < r2; r++) {
+            total += strlen(s_ed.lines[r]) + 1;
+        }
+        total += c2;
+    }
+
+    char *buf = (char *)malloc(total + 1);
+    if (!buf) return false;
+
+    size_t pos = 0;
+    if (r1 == r2) {
+        memcpy(buf, s_ed.lines[r1] + c1, c2 - c1);
+        pos = c2 - c1;
+    } else {
+        size_t part1 = strlen(s_ed.lines[r1]) - c1;
+        memcpy(buf + pos, s_ed.lines[r1] + c1, part1);
+        pos += part1;
+        buf[pos++] = '\n';
+
+        for (int r = r1 + 1; r < r2; r++) {
+            size_t rlen = strlen(s_ed.lines[r]);
+            memcpy(buf + pos, s_ed.lines[r], rlen);
+            pos += rlen;
+            buf[pos++] = '\n';
+        }
+
+        memcpy(buf + pos, s_ed.lines[r2], c2);
+        pos += c2;
+    }
+    buf[pos] = '\0';
+
+    free(s_ed.clipboard);
+    s_ed.clipboard = buf;
+    return true;
+}
+
+static bool delete_selection(void)
+{
+    if (!s_ed.has_selection) return false;
+    int r1, r2;
+    size_t c1, c2;
+    normalize_selection(&r1, &c1, &r2, &c2);
+    if (r1 == r2 && c1 == c2) {
+        s_ed.has_selection = false;
+        s_ed.mark_active = false;
+        return false;
+    }
+
+    if (r1 == r2) {
+        erase_bytes_in_line(r1, c1, c2 - c1);
+    } else {
+        size_t rem2_len = strlen(s_ed.lines[r2] + c2);
+        char *joined = (char *)malloc(c1 + rem2_len + 1);
+        if (joined) {
+            memcpy(joined, s_ed.lines[r1], c1);
+            memcpy(joined + c1, s_ed.lines[r2] + c2, rem2_len);
+            joined[c1 + rem2_len] = '\0';
+            free(s_ed.lines[r1]);
+            s_ed.lines[r1] = joined;
+        }
+        for (int i = 0; i < (r2 - r1); i++) {
+            remove_line_at(r1 + 1);
+        }
+    }
+
+    s_ed.cur_row = r1;
+    s_ed.cur_col_byte = c1;
+    s_ed.has_selection = false;
+    s_ed.mark_active = false;
+    s_ed.is_modified = true;
+    return true;
+}
+
+void gt_editor_set_mark(void)
+{
+    ensure_init();
+    s_ed.mark_row = s_ed.cur_row;
+    s_ed.mark_col_byte = s_ed.cur_col_byte;
+    s_ed.mark_active = true;
+    s_ed.has_selection = true;
+    ui_status_set(UI_STATUS_INFO, "Mark set. Move cursor or use Shift+Arrows to select.");
+}
+
+void gt_editor_clear_mark(void)
+{
+    s_ed.has_selection = false;
+    s_ed.mark_active = false;
+    s_ed.mouse_dragging = false;
+    ui_status_set(UI_STATUS_INFO, "Mark cleared.");
+}
+
+bool gt_editor_has_selection(void)
+{
+    return s_ed.has_selection;
+}
+
 void gt_editor_action_cut(void)
 {
     ensure_init();
+    if (s_ed.has_selection && copy_selection_to_clipboard()) {
+        delete_selection();
+        ui_status_set(UI_STATUS_SUCCESS, "Cut selection to clipboard.");
+        return;
+    }
+
+    /* Fallback: cut current line */
     const char *line = s_ed.lines[s_ed.cur_row];
     free(s_ed.clipboard);
     size_t len = strlen(line);
@@ -630,13 +813,24 @@ void gt_editor_action_cut(void)
 void gt_editor_action_copy(void)
 {
     ensure_init();
-    size_t len = 0;
-    char *all = gt_editor_get_text(&len);
-    if (!all) return;
+    if (s_ed.has_selection && copy_selection_to_clipboard()) {
+        s_ed.has_selection = false;
+        s_ed.mark_active = false;
+        ui_status_set(UI_STATUS_SUCCESS, "Copied selection to clipboard.");
+        return;
+    }
 
+    /* Fallback: copy current line */
+    const char *line = s_ed.lines[s_ed.cur_row];
     free(s_ed.clipboard);
-    s_ed.clipboard = all;
-    ui_status_set(UI_STATUS_SUCCESS, "Copied entire buffer (%zu bytes) to clipboard.", len);
+    size_t len = strlen(line);
+    s_ed.clipboard = (char *)malloc(len + 2);
+    if (s_ed.clipboard) {
+        memcpy(s_ed.clipboard, line, len);
+        s_ed.clipboard[len] = '\n';
+        s_ed.clipboard[len + 1] = '\0';
+    }
+    ui_status_set(UI_STATUS_INFO, "Copied line %d to clipboard.", s_ed.cur_row + 1);
 }
 
 /**
@@ -674,8 +868,60 @@ void gt_editor_action_paste(void)
         ui_status_set(UI_STATUS_WARN, "Clipboard is empty.");
         return;
     }
+    if (s_ed.has_selection) {
+        delete_selection();
+    }
     insert_multiline_at_cursor(s_ed.clipboard);
     ui_status_set(UI_STATUS_SUCCESS, "Pasted from clipboard.");
+}
+
+void gt_editor_action_kill_line(void)
+{
+    ensure_init();
+    if (s_ed.has_selection && copy_selection_to_clipboard()) {
+        delete_selection();
+        ui_status_set(UI_STATUS_INFO, "Killed selection.");
+        return;
+    }
+
+    const char *line = s_ed.lines[s_ed.cur_row];
+    size_t len = strlen(line);
+    if (s_ed.cur_col_byte < len) {
+        /* Kill from cursor to end of line */
+        free(s_ed.clipboard);
+        s_ed.clipboard = strdup(line + s_ed.cur_col_byte);
+        s_ed.lines[s_ed.cur_row][s_ed.cur_col_byte] = '\0';
+        s_ed.is_modified = true;
+        ui_status_set(UI_STATUS_INFO, "Killed to end of line.");
+    } else if (s_ed.cur_row + 1 < s_ed.line_count) {
+        /* At end of line: kill newline (join with next line) */
+        free(s_ed.clipboard);
+        s_ed.clipboard = strdup("\n");
+        join_with_next_line(s_ed.cur_row);
+        s_ed.is_modified = true;
+        ui_status_set(UI_STATUS_INFO, "Killed newline.");
+    } else if (s_ed.cur_col_byte == 0 && len == 0 && s_ed.line_count > 1) {
+        /* Empty line: remove it */
+        free(s_ed.clipboard);
+        s_ed.clipboard = strdup("\n");
+        remove_line_at(s_ed.cur_row);
+        s_ed.is_modified = true;
+        ui_status_set(UI_STATUS_INFO, "Killed line.");
+    }
+}
+
+void gt_editor_action_yank(void)
+{
+    ensure_init();
+    if (!s_ed.clipboard || s_ed.clipboard[0] == '\0') {
+        ui_status_set(UI_STATUS_WARN, "Kill buffer is empty.");
+        return;
+    }
+    if (s_ed.has_selection) {
+        delete_selection();
+    }
+    insert_multiline_at_cursor(s_ed.clipboard);
+    ui_status_set(UI_STATUS_INFO, "Yanked.");
 }
 
 void gt_editor_action_clear(void)
@@ -1133,7 +1379,11 @@ void gt_editor_render(const ui_layout_t *layout)
                 break;
             }
 
-            attrset(attrs[idx]);
+            if (is_pos_selected(doc_row, idx)) {
+                attrset(COLOR_PAIR(UI_COLOR_PAIR_MENU_SEL) | A_BOLD);
+            } else {
+                attrset(attrs[idx]);
+            }
             addnstr(line + idx, (int)adv);
             cur_col += cw;
             drawn_cols += cw;
@@ -1149,7 +1399,7 @@ void gt_editor_render(const ui_layout_t *layout)
     if (h >= 4) {
         int bar_y = top + h - 1;
         const char *toolbar =
-            " [^O]Open [^S]Save [^E]Encrypt [^D]Decrypt [^B]Sign [^Y]Verify [Esc]Close ";
+            " [^O]Open [^S]Save [^C]Copy [^X]Cut [^V]Paste [^K]Kill [^Y]Yank [Esc]Close ";
         attrset(COLOR_PAIR(UI_COLOR_PAIR_STATUS_KEY) | A_BOLD);
         char clipped[160];
         gt_utf8_format_col(toolbar, w - 4, false, clipped, sizeof(clipped));
@@ -1198,11 +1448,20 @@ bool gt_editor_handle_key(int ch)
     int cur_disp_col = byte_to_display_col(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte);
 
     switch (ch) {
-        /* Standalone ESC closes the editor view (retaining buffer in memory) */
+        /* Standalone ESC clears active selection or closes the editor view */
         case 27:
+            if (s_ed.has_selection) {
+                gt_editor_clear_mark();
+                return true;
+            }
             gt_editor_close();
             ui_status_set(UI_STATUS_INFO,
                           "Editor hidden (buffer kept in memory). Press Enter or Ctrl+N to reopen.");
+            return true;
+
+        /* Mark Setting */
+        case 0: /* Ctrl+Space (NUL) */
+            gt_editor_set_mark();
             return true;
 
         /* File & Edit Shortcuts */
@@ -1215,34 +1474,118 @@ bool gt_editor_handle_key(int ch)
         case 19: /* Ctrl+S */
             gt_editor_action_save();
             return true;
-        case 24: /* Ctrl+X */
-        case 11: /* Ctrl+K */
+        case 24: /* Ctrl+X: Cut selection or current line */
             gt_editor_action_cut();
             return true;
-        case 3:  /* Ctrl+C */
+        case 3:  /* Ctrl+C: Copy selection or current line */
             gt_editor_action_copy();
             return true;
-        case 22: /* Ctrl+V */
+        case 22: /* Ctrl+V: Paste clipboard */
         case 21: /* Ctrl+U */
             gt_editor_action_paste();
             return true;
-
-        /* Direct Crypto Shortcuts inside the Editor */
-        case 5:  /* Ctrl+E: Encrypt */
-            gt_crypto_action_encrypt();
+        case 11: /* Ctrl+K: Kill to end of line or kill selection as per Unix standard */
+            gt_editor_action_kill_line();
             return true;
-        case 4:  /* Ctrl+D: Decrypt */
-            gt_crypto_action_decrypt();
-            return true;
-        case 2:  /* Ctrl+B: Sign */
-            gt_crypto_action_sign();
-            return true;
-        case 25: /* Ctrl+Y: Verify */
-            gt_crypto_action_verify();
+        case 25: /* Ctrl+Y: Yank (paste) from kill-buffer as per Unix standard */
+            gt_editor_action_yank();
             return true;
 
-        /* Cursor Navigation */
+        /* Beginning / End of Line: C-a and C-e same as Home / End */
+        case KEY_HOME:
+        case 1: /* Ctrl+A */
+            if (!s_ed.mark_active) s_ed.has_selection = false;
+            s_ed.cur_col_byte = 0;
+            return true;
+
+        case KEY_END:
+        case 5: /* Ctrl+E */
+            if (!s_ed.mark_active) s_ed.has_selection = false;
+            s_ed.cur_col_byte = strlen(s_ed.lines[s_ed.cur_row]);
+            return true;
+
+        /* Shift + Navigation (Extends Selection Range) */
+        case KEY_SLEFT:
+            if (!s_ed.has_selection) {
+                s_ed.mark_row = s_ed.cur_row;
+                s_ed.mark_col_byte = s_ed.cur_col_byte;
+                s_ed.has_selection = true;
+                s_ed.mark_active = false;
+            }
+            if (s_ed.cur_col_byte > 0) {
+                s_ed.cur_col_byte = utf8_prev_offset(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte);
+            } else if (s_ed.cur_row > 0) {
+                s_ed.cur_row--;
+                s_ed.cur_col_byte = strlen(s_ed.lines[s_ed.cur_row]);
+            }
+            return true;
+
+        case KEY_SRIGHT: {
+            if (!s_ed.has_selection) {
+                s_ed.mark_row = s_ed.cur_row;
+                s_ed.mark_col_byte = s_ed.cur_col_byte;
+                s_ed.has_selection = true;
+                s_ed.mark_active = false;
+            }
+            size_t len = strlen(s_ed.lines[s_ed.cur_row]);
+            if (s_ed.cur_col_byte < len) {
+                s_ed.cur_col_byte = utf8_next_offset(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte);
+            } else if (s_ed.cur_row + 1 < s_ed.line_count) {
+                s_ed.cur_row++;
+                s_ed.cur_col_byte = 0;
+            }
+            return true;
+        }
+
+        case KEY_SUP:
+            if (!s_ed.has_selection) {
+                s_ed.mark_row = s_ed.cur_row;
+                s_ed.mark_col_byte = s_ed.cur_col_byte;
+                s_ed.has_selection = true;
+                s_ed.mark_active = false;
+            }
+            if (s_ed.cur_row > 0) {
+                s_ed.cur_row--;
+                s_ed.cur_col_byte = display_col_to_byte(s_ed.lines[s_ed.cur_row], cur_disp_col);
+            }
+            return true;
+
+        case KEY_SDOWN:
+            if (!s_ed.has_selection) {
+                s_ed.mark_row = s_ed.cur_row;
+                s_ed.mark_col_byte = s_ed.cur_col_byte;
+                s_ed.has_selection = true;
+                s_ed.mark_active = false;
+            }
+            if (s_ed.cur_row + 1 < s_ed.line_count) {
+                s_ed.cur_row++;
+                s_ed.cur_col_byte = display_col_to_byte(s_ed.lines[s_ed.cur_row], cur_disp_col);
+            }
+            return true;
+
+        case KEY_SHOME:
+            if (!s_ed.has_selection) {
+                s_ed.mark_row = s_ed.cur_row;
+                s_ed.mark_col_byte = s_ed.cur_col_byte;
+                s_ed.has_selection = true;
+                s_ed.mark_active = false;
+            }
+            s_ed.cur_col_byte = 0;
+            return true;
+
+        case KEY_SEND:
+            if (!s_ed.has_selection) {
+                s_ed.mark_row = s_ed.cur_row;
+                s_ed.mark_col_byte = s_ed.cur_col_byte;
+                s_ed.has_selection = true;
+                s_ed.mark_active = false;
+            }
+            s_ed.cur_col_byte = strlen(s_ed.lines[s_ed.cur_row]);
+            return true;
+
+        /* Unshifted Cursor Navigation */
         case KEY_LEFT:
+            if (!s_ed.mark_active) s_ed.has_selection = false;
             if (s_ed.cur_col_byte > 0) {
                 s_ed.cur_col_byte = utf8_prev_offset(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte);
             } else if (s_ed.cur_row > 0) {
@@ -1252,6 +1595,7 @@ bool gt_editor_handle_key(int ch)
             return true;
 
         case KEY_RIGHT: {
+            if (!s_ed.mark_active) s_ed.has_selection = false;
             size_t len = strlen(s_ed.lines[s_ed.cur_row]);
             if (s_ed.cur_col_byte < len) {
                 s_ed.cur_col_byte = utf8_next_offset(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte);
@@ -1263,6 +1607,7 @@ bool gt_editor_handle_key(int ch)
         }
 
         case KEY_UP:
+            if (!s_ed.mark_active) s_ed.has_selection = false;
             if (s_ed.cur_row > 0) {
                 s_ed.cur_row--;
                 s_ed.cur_col_byte = display_col_to_byte(s_ed.lines[s_ed.cur_row], cur_disp_col);
@@ -1270,28 +1615,22 @@ bool gt_editor_handle_key(int ch)
             return true;
 
         case KEY_DOWN:
+            if (!s_ed.mark_active) s_ed.has_selection = false;
             if (s_ed.cur_row + 1 < s_ed.line_count) {
                 s_ed.cur_row++;
                 s_ed.cur_col_byte = display_col_to_byte(s_ed.lines[s_ed.cur_row], cur_disp_col);
             }
             return true;
 
-        case KEY_HOME:
-        case 1: /* Ctrl+A */
-            s_ed.cur_col_byte = 0;
-            return true;
-
-        case KEY_END:
-            s_ed.cur_col_byte = strlen(s_ed.lines[s_ed.cur_row]);
-            return true;
-
         case KEY_PPAGE:
+            if (!s_ed.mark_active) s_ed.has_selection = false;
             s_ed.cur_row -= 15;
             if (s_ed.cur_row < 0) s_ed.cur_row = 0;
             s_ed.cur_col_byte = display_col_to_byte(s_ed.lines[s_ed.cur_row], cur_disp_col);
             return true;
 
         case KEY_NPAGE:
+            if (!s_ed.mark_active) s_ed.has_selection = false;
             s_ed.cur_row += 15;
             if (s_ed.cur_row >= s_ed.line_count) s_ed.cur_row = s_ed.line_count - 1;
             s_ed.cur_col_byte = display_col_to_byte(s_ed.lines[s_ed.cur_row], cur_disp_col);
@@ -1301,10 +1640,16 @@ bool gt_editor_handle_key(int ch)
         case '\n':
         case '\r':
         case KEY_ENTER:
+            if (s_ed.has_selection) {
+                delete_selection();
+            }
             split_current_line();
             return true;
 
         case '\t':
+            if (s_ed.has_selection) {
+                delete_selection();
+            }
             if (insert_bytes_in_line(s_ed.cur_row, s_ed.cur_col_byte, "    ", 4)) {
                 s_ed.cur_col_byte += 4;
                 s_ed.is_modified = true;
@@ -1314,6 +1659,10 @@ bool gt_editor_handle_key(int ch)
         case KEY_BACKSPACE:
         case 127:
         case 8:
+            if (s_ed.has_selection) {
+                delete_selection();
+                return true;
+            }
             if (s_ed.cur_col_byte > 0) {
                 size_t prev = utf8_prev_offset(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte);
                 erase_bytes_in_line(s_ed.cur_row, prev, s_ed.cur_col_byte - prev);
@@ -1328,6 +1677,10 @@ bool gt_editor_handle_key(int ch)
             return true;
 
         case KEY_DC: {
+            if (s_ed.has_selection) {
+                delete_selection();
+                return true;
+            }
             size_t len = strlen(s_ed.lines[s_ed.cur_row]);
             if (s_ed.cur_col_byte < len) {
                 size_t next = utf8_next_offset(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte);
@@ -1345,6 +1698,9 @@ bool gt_editor_handle_key(int ch)
 
     /* Printable ASCII character (0x20 .. 0x7E) */
     if (ch >= 32 && ch <= 126) {
+        if (s_ed.has_selection) {
+            delete_selection();
+        }
         char c = (char)ch;
         if (insert_bytes_in_line(s_ed.cur_row, s_ed.cur_col_byte, &c, 1)) {
             s_ed.cur_col_byte++;
@@ -1353,8 +1709,11 @@ bool gt_editor_handle_key(int ch)
         return true;
     }
 
-    /* Multi-byte UTF-8 lead byte (0xC2 .. 0xF4): drain continuation bytes atomically */
+    /* Multi-byte UTF-8 lead byte (0xC2 .. 0xF4) */
     if (ch >= 0xC2 && ch <= 0xF4 && ch < KEY_MIN) {
+        if (s_ed.has_selection) {
+            delete_selection();
+        }
         int expected = 2;
         if ((ch & 0xF0) == 0xE0) expected = 3;
         else if ((ch & 0xF8) == 0xF0) expected = 4;
@@ -1386,45 +1745,93 @@ bool gt_editor_handle_mouse(const ui_layout_t *layout,
 {
     if (!s_ed.is_open || !layout) return false;
 
-    const mmask_t click_mask = BUTTON1_CLICKED | BUTTON1_PRESSED | BUTTON1_DOUBLE_CLICKED;
-    if (!(bstate & click_mask)) return false;
-
     ensure_init();
     int text_y, text_x, text_h, text_w, gutter_w;
     get_editor_viewport(layout, &text_y, &text_x, &text_h, &text_w, &gutter_w);
     (void)gutter_w;
 
-    /* 1. Click inside the editable text viewport moves cursor */
+    /* 1. Click / Drag inside the editable text viewport moves cursor and marks selection */
     if (mouse_y >= text_y && mouse_y < text_y + text_h &&
         mouse_x >= 1 && mouse_x < layout->cols - 1) {
         int target_row = s_ed.scroll_row + (mouse_y - text_y);
         if (target_row < 0) target_row = 0;
         if (target_row >= s_ed.line_count) target_row = s_ed.line_count - 1;
-        s_ed.cur_row = target_row;
 
         int target_col = s_ed.scroll_col + ((mouse_x >= text_x) ? (mouse_x - text_x) : 0);
-        s_ed.cur_col_byte = display_col_to_byte(s_ed.lines[s_ed.cur_row], target_col);
+        size_t target_byte = display_col_to_byte(s_ed.lines[target_row], target_col);
+
+        if (bstate & BUTTON1_DOUBLE_CLICKED) {
+            /* Double-click selects word under cursor */
+            s_ed.cur_row = target_row;
+            const char *l = s_ed.lines[target_row];
+            size_t llen = strlen(l);
+            if (target_byte > llen) target_byte = llen;
+            size_t wstart = target_byte;
+            while (wstart > 0 && !isspace((unsigned char)l[wstart - 1])) {
+                wstart = utf8_prev_offset(l, wstart);
+            }
+            size_t wend = target_byte;
+            while (wend < llen && !isspace((unsigned char)l[wend])) {
+                wend = utf8_next_offset(l, wend);
+            }
+            s_ed.mark_row = target_row;
+            s_ed.mark_col_byte = wstart;
+            s_ed.cur_row = target_row;
+            s_ed.cur_col_byte = wend;
+            s_ed.has_selection = (wstart != wend);
+            s_ed.mark_active = false;
+            s_ed.mouse_dragging = false;
+            return true;
+        }
+
+        if (bstate & BUTTON1_PRESSED) {
+            s_ed.mark_row = target_row;
+            s_ed.mark_col_byte = target_byte;
+            s_ed.cur_row = target_row;
+            s_ed.cur_col_byte = target_byte;
+            s_ed.has_selection = false;
+            s_ed.mark_active = false;
+            s_ed.mouse_dragging = true;
+            return true;
+        }
+
+        if (s_ed.mouse_dragging || (bstate & (BUTTON1_CLICKED | BUTTON1_RELEASED))) {
+            s_ed.cur_row = target_row;
+            s_ed.cur_col_byte = target_byte;
+            if (s_ed.cur_row != s_ed.mark_row || s_ed.cur_col_byte != s_ed.mark_col_byte) {
+                s_ed.has_selection = true;
+            } else if (bstate & BUTTON1_CLICKED) {
+                s_ed.has_selection = false;
+            }
+            if (bstate & (BUTTON1_RELEASED | BUTTON1_CLICKED)) {
+                s_ed.mouse_dragging = false;
+            }
+            return true;
+        }
+
         return true;
     }
 
     /* 2. Click on the bottom toolbar triggers corresponding action */
     int bar_y = layout->client_top + layout->client_height - 1;
-    if (mouse_y == bar_y) {
-        /* " [^O]Open [^S]Save [^E]Encrypt [^D]Decrypt [^B]Sign [^Y]Verify [Esc]Close " */
+    if (mouse_y == bar_y && (bstate & (BUTTON1_CLICKED | BUTTON1_PRESSED))) {
+        /* " [^O]Open [^S]Save [^C]Copy [^X]Cut [^V]Paste [^K]Kill [^Y]Yank [Esc]Close " */
         int rel = mouse_x - 2;
-        if (rel >= 1 && rel <= 9) {
+        if (rel >= 1 && rel <= 8) {
             gt_editor_action_open();
-        } else if (rel >= 10 && rel <= 18) {
+        } else if (rel >= 9 && rel <= 16) {
             gt_editor_action_save();
-        } else if (rel >= 19 && rel <= 30) {
-            gt_crypto_action_encrypt();
-        } else if (rel >= 31 && rel <= 42) {
-            gt_crypto_action_decrypt();
-        } else if (rel >= 43 && rel <= 51) {
-            gt_crypto_action_sign();
-        } else if (rel >= 52 && rel <= 62) {
-            gt_crypto_action_verify();
-        } else if (rel >= 63 && rel <= 73) {
+        } else if (rel >= 17 && rel <= 24) {
+            gt_editor_action_copy();
+        } else if (rel >= 25 && rel <= 31) {
+            gt_editor_action_cut();
+        } else if (rel >= 32 && rel <= 40) {
+            gt_editor_action_paste();
+        } else if (rel >= 41 && rel <= 48) {
+            gt_editor_action_kill_line();
+        } else if (rel >= 49 && rel <= 56) {
+            gt_editor_action_yank();
+        } else if (rel >= 57 && rel <= 67) {
             gt_editor_close();
             ui_status_set(UI_STATUS_INFO, "Editor hidden (buffer kept in memory).");
         }

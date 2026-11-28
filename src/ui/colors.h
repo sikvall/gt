@@ -145,6 +145,23 @@ void ui_draw_selector_field(int y, int field_x, int field_w,
                             const char *value, bool focused);
 
 /**
+ * @brief Draw a left-justified `[x] Label` / `[ ] Label` checkbox widget.
+ *
+ * Uses UI_COLOR_PAIR_FIELD_ACT when @p focused is true,
+ * UI_COLOR_PAIR_KEY_TAGGED when @p checked is true and unfocused, and
+ * UI_COLOR_PAIR_FIELD_INACT when unchecked and unfocused.
+ *
+ * @param[in] y        Screen row.
+ * @param[in] x        Left screen column of the checkbox box.
+ * @param[in] w        Total width of the visual checkbox box in columns.
+ * @param[in] label    Human-readable checkbox caption.
+ * @param[in] checked  True if checked (`[x]`), false if unchecked (`[ ]`).
+ * @param[in] focused  True if this checkbox currently holds keyboard focus.
+ */
+void ui_draw_checkbox(int y, int x, int w, const char *label,
+                      bool checked, bool focused);
+
+/**
  * @brief Render centered `[ OK ]` and `[ Cancel ]` buttons at the bottom of a dialog.
  *
  * @param[in]  y             Screen row for buttons.

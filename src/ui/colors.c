@@ -385,6 +385,25 @@ void ui_draw_selector_field(int y, int field_x, int field_w,
     mvaddstr(y, field_x + 1, fitted);
 }
 
+void ui_draw_checkbox(int y, int x, int w, const char *label,
+                      bool checked, bool focused)
+{
+    if (w < 5) return;
+    attr_t attr = focused
+                  ? (COLOR_PAIR(UI_COLOR_PAIR_FIELD_ACT) | A_BOLD)
+                  : (checked
+                     ? (COLOR_PAIR(UI_COLOR_PAIR_KEY_TAGGED) | A_BOLD)
+                     : COLOR_PAIR(UI_COLOR_PAIR_FIELD_INACT));
+    attrset(attr);
+    mvhline(y, x, ' ', w);
+
+    char buf[160];
+    snprintf(buf, sizeof(buf), "[%c] %s", checked ? 'x' : ' ', label ? label : "");
+    char fitted[160];
+    gt_utf8_format_col(buf, w - 2, false, fitted, sizeof(fitted));
+    mvaddstr(y, x + 1, fitted);
+}
+
 void ui_draw_ok_cancel_buttons(int y, int win_x, int win_w,
                                const char *ok_label, const char *cancel_label,
                                int active_btn, int *out_ok_x, int *out_cancel_x)

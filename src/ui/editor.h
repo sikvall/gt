@@ -161,6 +161,33 @@ void gt_editor_action_copy(void);
 void gt_editor_action_paste(void);
 
 /**
+ * @brief Interactive action: kill one line or to end of line as per Unix standard (Ctrl+K).
+ */
+void gt_editor_action_kill_line(void);
+
+/**
+ * @brief Interactive action: yank (paste) most recently killed/copied text as per Unix standard (Ctrl+Y).
+ */
+void gt_editor_action_yank(void);
+
+/**
+ * @brief Set selection mark at current cursor position (Ctrl+Space).
+ */
+void gt_editor_set_mark(void);
+
+/**
+ * @brief Clear active selection mark and range (Esc).
+ */
+void gt_editor_clear_mark(void);
+
+/**
+ * @brief Check whether an active text selection range exists in the editor.
+ *
+ * @return true if text is marked/selected, false otherwise.
+ */
+bool gt_editor_has_selection(void);
+
+/**
  * @brief Interactive action: clear the entire editor buffer (Edit -> Clear Buffer).
  */
 void gt_editor_action_clear(void);

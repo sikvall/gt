@@ -77,36 +77,41 @@ void ui_menu_init(void)
     /*
      * Build standard menu hierarchy.
      * Rule: No two menus may share the same first letter!
-     * 1. Crypto   ('C')  — Placed to the left of File
-     * 2. File     ('F')
+     * 1. File     ('F')
+     * 2. Message  ('M')  — Placed to the right of File
      * 3. Keys     ('K')
      * 4. Settings ('S')
      * 5. Help     ('H')
      */
 
-    /* --- 1. Crypto Menu ('C') --- */
-    ui_menu_t *crypto_menu = &s_menu_bar.menus[s_menu_bar.menu_count++];
-    crypto_menu->title = "Crypto";
-    crypto_menu->first_letter = 'C';
-    crypto_menu->width = 28;
-    menu_add_item(crypto_menu, "Encrypt Message", 'E', "Ctrl+E", MENU_ACTION_CRYPTO_ENCRYPT);
-    menu_add_item(crypto_menu, "Decrypt Message", 'D', "Ctrl+D", MENU_ACTION_CRYPTO_DECRYPT);
-    menu_add_separator(crypto_menu);
-    menu_add_item(crypto_menu, "Sign Message",    'S', "Ctrl+B", MENU_ACTION_CRYPTO_SIGN);
-    menu_add_item(crypto_menu, "Verify Sign",     'V', "Ctrl+Y", MENU_ACTION_CRYPTO_VERIFY);
-
-    /* --- 2. File Menu ('F') --- */
+    /* --- 1. File Menu ('F') --- */
     ui_menu_t *file_menu = &s_menu_bar.menus[s_menu_bar.menu_count++];
     file_menu->title = "File";
     file_menu->first_letter = 'F';
-    file_menu->width = 24;
-    menu_add_item(file_menu, "New Message",   'N', "Ctrl+N",  MENU_ACTION_FILE_NEW);
-    menu_add_item(file_menu, "Open File...",  'O', "Ctrl+O",  MENU_ACTION_FILE_OPEN);
-    menu_add_item(file_menu, "Save Message",  'S', "Ctrl+S",  MENU_ACTION_FILE_SAVE);
+    file_menu->width = 30;
+    menu_add_item(file_menu, "New Message",             'N', "Ctrl+N",  MENU_ACTION_FILE_NEW);
+    menu_add_item(file_menu, "Open File...",            'O', "Ctrl+O",  MENU_ACTION_FILE_OPEN);
+    menu_add_item(file_menu, "Save Message",            'S', "Ctrl+S",  MENU_ACTION_FILE_SAVE);
     menu_add_separator(file_menu);
-    menu_add_item(file_menu, "Command Log",   'L', NULL,      MENU_ACTION_FILE_COMMAND_LOG);
+    menu_add_item(file_menu, "Encrypt File...",         'E', NULL,      MENU_ACTION_FILE_ENCRYPT);
+    menu_add_item(file_menu, "Decrypt File...",         'D', NULL,      MENU_ACTION_FILE_DECRYPT);
+    menu_add_item(file_menu, "Sign File...",            'i', NULL,      MENU_ACTION_FILE_SIGN);
+    menu_add_item(file_menu, "Verify File Signature...", 'V', NULL,     MENU_ACTION_FILE_VERIFY);
     menu_add_separator(file_menu);
-    menu_add_item(file_menu, "Exit",          'x', "F10/F12", MENU_ACTION_FILE_EXIT);
+    menu_add_item(file_menu, "Command Log",             'L', NULL,      MENU_ACTION_FILE_COMMAND_LOG);
+    menu_add_separator(file_menu);
+    menu_add_item(file_menu, "Exit",                    'x', "F10/F12", MENU_ACTION_FILE_EXIT);
+
+    /* --- 2. Message Menu ('M') --- */
+    ui_menu_t *msg_menu = &s_menu_bar.menus[s_menu_bar.menu_count++];
+    msg_menu->title = "Message";
+    msg_menu->first_letter = 'M';
+    msg_menu->width = 28;
+    menu_add_item(msg_menu, "Encrypt Message", 'E', "Ctrl+E", MENU_ACTION_MSG_ENCRYPT);
+    menu_add_item(msg_menu, "Decrypt Message", 'D', "Ctrl+D", MENU_ACTION_MSG_DECRYPT);
+    menu_add_separator(msg_menu);
+    menu_add_item(msg_menu, "Sign Message",    'S', "Ctrl+B", MENU_ACTION_MSG_SIGN);
+    menu_add_item(msg_menu, "Verify Sign",     'V', "Ctrl+Y", MENU_ACTION_MSG_VERIFY);
 
     /* --- 3. Keys Menu ('K') --- */
     ui_menu_t *keys_menu = &s_menu_bar.menus[s_menu_bar.menu_count++];

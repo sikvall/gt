@@ -51,4 +51,40 @@ void gt_crypto_action_sign(void);
  */
 void gt_crypto_action_verify(void);
 
+/**
+ * @brief Interactive Encrypt File flow (File -> Encrypt File...).
+ *
+ * Prompts user to select an input file on disk, choose public-key recipients
+ * or symmetric passphrase mode, ASCII-armored (.asc) or binary (.gpg) output,
+ * with explicit choice to sign before encrypting, and saves to an output file.
+ */
+void gt_crypto_action_encrypt_file(void);
+
+/**
+ * @brief Interactive Decrypt File flow (File -> Decrypt File...).
+ *
+ * Prompts user to select an encrypted file on disk (.asc / .gpg), enter the
+ * passphrase if needed, and saves the decrypted file to a target destination,
+ * showing embedded signature verification details if present.
+ */
+void gt_crypto_action_decrypt_file(void);
+
+/**
+ * @brief Interactive Sign File flow (File -> Sign File...).
+ *
+ * Prompts user to select a file on disk, select a signing secret key, choose
+ * between detached armored (.asc), detached binary (.sig), or clearsigned (.asc)
+ * formats, and writes the resulting signature file.
+ */
+void gt_crypto_action_sign_file(void);
+
+/**
+ * @brief Interactive Verify Signature on File flow (File -> Verify File Signature...).
+ *
+ * Prompts user to verify either a detached signature (.sig / .asc) against its
+ * target data file or a clearsigned/inline signed file, displaying full signer
+ * identity and cryptographic validation results.
+ */
+void gt_crypto_action_verify_file(void);
+
 #endif /* GT_UI_CRYPTO_VIEW_H */

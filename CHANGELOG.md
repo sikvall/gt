@@ -8,12 +8,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- Removed the unused top-level `Edit` menu and moved the `Crypto` menu to the left of the `File` menu (`Crypto`, `File`, `Keys`, `Settings`, `Help`).
+- Message menu operations (`Encrypt Message`, `Decrypt Message`, `Sign Message`) now bypass the file dialogue and operate directly on the active Markdown editor buffer. When the buffer is empty or unencrypted, `gt` activates the editor for typing rather than prompting with a file picker. File-based cryptography is cleanly isolated to the `File` menu.
+- Renamed the top-level `Crypto` menu to `Message` (`Alt+M`), with hotkey `Alt+M` providing direct dropdown access (`File`, `Message`, `Keys`, `Settings`, `Help`).
+- Removed the unused top-level `Edit` menu and placed the `Message` menu to the right of the `File` menu.
 - Updated Key Import, Key Export, and Revocation Certificate File Dialogs to display all files (`*`) rather than restricting listings to `.asc` extensions.
 - Redesigned all form and action dialogs across `gt` (`ui_draw_field_label`, `ui_draw_text_field`, `ui_draw_selector_field`, `ui_draw_ok_cancel_buttons`) with right-justified labels aligned vertically on `:`, left-justified fields with a distinct recessed background (`UI_COLOR_PAIR_FIELD_INACT` / `UI_COLOR_PAIR_FIELD_ACT`), full `Tab` (forward) and `Shift+Tab` (backward) navigation, and `[ OK ]` / `[ Cancel ]` buttons at the bottom.
 - Replaced raw expiration string entry when creating/updating keys with an interactive **Expiration Date Picker** featuring presets (`30d`, `90d`, `6m`, `1y`, `2y`, `5y`, `Never`, `Custom Date`), live `YYYY-MM-DD` calendar calculation, keyboard date stepping (`Arrows` day, `[ ]` month, `< >` year), strict calendar/leap-year validation, and RSA (2048/3072/4096) + Ed25519/Cv25519 algorithm selection.
 
 ### Added
+- Added interactive checkboxes (`ui_draw_checkbox`) to the **Encrypt File** dialog (`File -> Encrypt File...`):
+  - **Format checkboxes**: Toggle between `[x] ASCII Armor (.asc)` and `[ ] Binary (.gpg)` output via keyboard (`Space`) or mouse click.
+  - **Signing checkboxes**: Independently toggle `[x] Sign File (inline)` (`--sign`) and/or `[x] Detached Signature` (`--detach-sign`), automatically generating a companion detached signature file alongside the encrypted output when enabled.
+- Added visual text selection, anchor marking, and mouse highlighting to the full-screen Markdown editor:
+  - Anchor mark via `Ctrl+Space` (ASCII 0) allowing cursor movement to expand the selected text range.
+  - Shift-navigation selection extension: `Shift+Left` (`KEY_SLEFT`), `Shift+Right` (`KEY_SRIGHT`), `Shift+Up`, `Shift+Down`, `Shift+Home` (`KEY_SHOME`), `Shift+End` (`KEY_SEND`).
+  - Mouse text selection: click and drag across the editor text viewport to highlight characters; double-click to automatically select the word under the cursor.
+  - Visual highlight rendered in `UI_COLOR_PAIR_MENU_SEL` | `A_BOLD`.
+- Added standard clipboard operations, Unix Emacs line killing & yank, and line navigation to the editor:
+  - `Ctrl+A` / `Home`: Move cursor to beginning of current line.
+  - `Ctrl+E` / `End`: Move cursor to end of current line.
+  - `Ctrl+C`: Copy active selection (or current line if no selection is active) to internal clipboard.
+  - `Ctrl+X`: Cut active selection (or current line) to internal clipboard.
+  - `Ctrl+V`: Paste clipboard content at cursor position (replacing any active selection).
+  - `Ctrl+K`: Unix standard kill line (kills from cursor to EOL, or joins lines at newline, or kills active selection) into kill-buffer.
+  - `Ctrl+Y`: Unix standard yank (restores killed text from kill-buffer at cursor position).
+  - `Esc`: Dismisses active selection/mark first before hiding editor back to the desktop.
+- Added standalone file cryptography operations directly to the **File** menu (`File -> Encrypt File...`, `File -> Decrypt File...`, `File -> Sign File...`, `File -> Verify File Signature...`):
+  - Encrypt File: Select any file on disk, choose public-key recipients or symmetric passphrase, ASCII-armored (`.asc`) or binary (`.gpg`) output, with an explicit choice to sign before encrypting, saving directly to disk.
+  - Decrypt File: Select any encrypted `.asc` or `.gpg` file, enter passphrase if required, and write the decrypted payload to a chosen destination while automatically displaying embedded signature validation.
+  - Sign File: Select any file on disk, pick a signing secret key, choose between detached armored (`.asc`), detached binary (`.sig`), or clearsigned text formats.
+  - Verify File Signature: Interactive verification of detached signature files (`.sig`/`.asc` paired with data file) or inline signed files.
+- Enhanced Message and File Encryption to explicitly offer a choice of signing before encrypting:
+  - Replaced ambiguous "Also Sign" with prominent "Sign First" selector (`No (Do not sign)` vs `Yes: <Key Summary>`).
+  - Added dedicated `F3` shortcut to toggle signing before encrypting directly from anywhere within the encryption modal.
+  - Prevented Enter on recipient selection from skipping the signing choice, advancing focus into "Sign First" before confirmation.
 - Implemented the full **Crypto** menu (`Encrypt Message`, `Decrypt Message`, `Sign Message`, `Verify Sign`) and a **full-screen UTF-8 Markdown-aware text editor**:
   - `src/ui/editor.h` & `src/ui/editor.c`: Full-screen notepad editor with live syntax highlighting for Markdown headings (`#`..`######`), fenced code blocks (```` ``` ```` / `~~~`), inline `` `code` ``, `**bold**`, `*italic*`, `>` blockquotes, bullet/numbered/task lists, horizontal rules, `[label](url)` links, and OpenPGP `-----BEGIN/END PGP ...-----` banners; UTF-8 codepoint-safe editing, line-number gutter, mouse cursor & toolbar clicks, Cut/Copy/Paste/Clear, and File New/Open/Save (`Ctrl+N`, `Ctrl+O`, `Ctrl+S`).
   - `src/gpg/gpg_cmd.c`, `src/gpg/gpg_ops.c`, and `src/ui/crypto_view.c`: Multi-recipient public-key (`--encrypt -r`) and symmetric (`--symmetric`) message encryption with optional simultaneous signing (`Ctrl+E`), armored/binary message & file decryption with embedded signature verification (`Ctrl+D`), clearsign (`--clearsign`) and detached armored (`--armor --detach-sign`) signing (`Ctrl+B`), and inline or detached signature verification (`--verify`, `Ctrl+Y`).

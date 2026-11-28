@@ -32,6 +32,8 @@
 #include "ui/editor.h"
 #include "ui/utf8_util.h"
 #include "ui/help_view.h"
+#include "ui/crypto_view.h"
+#include <curses.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -284,15 +286,23 @@ static void test_command_builder(void)
     TEST_ASSERT(argc == 13 && strcmp(argv[8], "--quick-add-key") == 0, "Add subkey command builder");
 
     /* Test 10: Crypto Message Command Builders (Encrypt, Decrypt, Sign, Verify) */
-    argc = gt_cmd_build_encrypt(argv, multi_fprs, 2, true, "SIGNER_FPR", "pw123", NULL);
+    argc = gt_cmd_build_encrypt(argv, multi_fprs, 2, true, "SIGNER_FPR", "pw123", NULL, NULL);
     TEST_ASSERT(argc > 12 && strcmp(argv[9], "--armor") == 0,
                 "Multi-recipient signed encrypt builder produces valid argv");
 
-    argc = gt_cmd_build_encrypt(argv, NULL, 0, true, NULL, "sym_secret", NULL);
+    argc = gt_cmd_build_encrypt(argv, NULL, 0, true, NULL, "sym_secret", NULL, NULL);
     gt_gpg_format_command(argv, formatted_cmd, sizeof(formatted_cmd));
     TEST_ASSERT(argc == 11 && strstr(formatted_cmd, "--symmetric") != NULL &&
                 strstr(formatted_cmd, "sym_secret") == NULL,
                 "Symmetric encrypt builder uses --symmetric and redacts passphrase");
+
+    argc = gt_cmd_build_encrypt(argv, multi_fprs, 2, true, "SIGNER_FPR", "pw123", "/tmp/in.txt", "/tmp/out.asc");
+    TEST_ASSERT(argc > 14 && strcmp(argv[argc - 1], "/tmp/in.txt") == 0,
+                "File encrypt builder formats infile argument at end of vector");
+
+    argc = gt_cmd_build_sign_file(argv, "SIGNER_FPR", false, true, "pw123", "/tmp/doc.pdf", "/tmp/doc.pdf.asc");
+    TEST_ASSERT(argc == 16 && strcmp(argv[argc - 1], "/tmp/doc.pdf") == 0 && strcmp(argv[11], "--output") == 0,
+                "File sign builder formats detached armored signature command");
 
     argc = gt_cmd_build_decrypt(argv, "dec_secret", "/tmp/msg.asc", NULL);
     TEST_ASSERT(argc == 11 && strcmp(argv[9], "--decrypt") == 0 &&
@@ -580,6 +590,78 @@ static void test_key_ops_integration(void)
                         "Crypto 9e: Detached signature + data file verified cleanly");
             free(detached_sig);
         }
+
+        /* 9f. File Operations: Encrypt with signing, Decrypt, and Sign File */
+        char plain_file[] = "/tmp/gt_file_plain_XXXXXX";
+        int pfd = mkstemp(plain_file);
+        if (pfd >= 0) {
+            const char *fcontent = "# Document to be encrypted and signed\nSafe data.\n";
+            ssize_t nw = write(pfd, fcontent, strlen(fcontent));
+            (void)nw;
+            close(pfd);
+
+            char enc_file[512], dec_file[512], sig_file[512];
+            snprintf(enc_file, sizeof(enc_file), "%s.asc", plain_file);
+            snprintf(dec_file, sizeof(dec_file), "%s.dec", plain_file);
+            snprintf(sig_file, sizeof(sig_file), "%s.sig", plain_file);
+
+            const char *file_recipients[] = { alice_fpr };
+            bool fenc_ok = gt_ops_encrypt_file(plain_file, enc_file, file_recipients, 1,
+                                               true, alice_fpr, "",
+                                               cmd_log, sizeof(cmd_log),
+                                               err_buf, sizeof(err_buf));
+            TEST_ASSERT(fenc_ok, "File Op 9f: Encrypt file with signature (--sign --encrypt -r)");
+
+            char f_sig_sum[256] = {0};
+            bool fdec_ok = gt_ops_decrypt_file(enc_file, dec_file, "",
+                                               f_sig_sum, sizeof(f_sig_sum),
+                                               cmd_log, sizeof(cmd_log),
+                                               err_buf, sizeof(err_buf));
+            TEST_ASSERT(fdec_ok && strstr(f_sig_sum, "GOOD signature") != NULL,
+                        "File Op 9f: Decrypt file verifies embedded signature");
+
+            bool fsig_ok = gt_ops_sign_file(plain_file, sig_file, alice_fpr,
+                                            false, false, "",
+                                            cmd_log, sizeof(cmd_log),
+                                            err_buf, sizeof(err_buf));
+            TEST_ASSERT(fsig_ok, "File Op 9f: Sign file creates binary detached signature (.sig)");
+
+            char fver_sum[256] = {0};
+            bool fver_ok = gt_ops_verify_signature(NULL, 0, sig_file, plain_file,
+                                                   fver_sum, sizeof(fver_sum),
+                                                   cmd_log, sizeof(cmd_log));
+            TEST_ASSERT(fver_ok && strstr(fver_sum, "GOOD signature") != NULL,
+                        "File Op 9f: Verify detached signature against target file");
+
+            /* Binary file encryption (.gpg) + detached signature (.gpg.sig) */
+            char enc_bin[512], enc_bin_sig[520];
+            snprintf(enc_bin, sizeof(enc_bin), "%s.gpg", plain_file);
+            snprintf(enc_bin_sig, sizeof(enc_bin_sig), "%s.sig", enc_bin);
+            bool fbin_ok = gt_ops_encrypt_file(plain_file, enc_bin, file_recipients, 1,
+                                               false, NULL, "",
+                                               cmd_log, sizeof(cmd_log),
+                                               err_buf, sizeof(err_buf));
+            TEST_ASSERT(fbin_ok, "File Op 9g: Binary file encryption (.gpg) succeeds");
+
+            bool fbin_sig_ok = gt_ops_sign_file(enc_bin, enc_bin_sig, alice_fpr,
+                                                false, false, "",
+                                                cmd_log, sizeof(cmd_log),
+                                                err_buf, sizeof(err_buf));
+            char fbin_ver_sum[256] = {0};
+            bool fbin_ver_ok = gt_ops_verify_signature(NULL, 0, enc_bin_sig, enc_bin,
+                                                       fbin_ver_sum, sizeof(fbin_ver_sum),
+                                                       cmd_log, sizeof(cmd_log));
+            TEST_ASSERT(fbin_sig_ok && fbin_ver_ok &&
+                        strstr(fbin_ver_sum, "GOOD signature") != NULL,
+                        "File Op 9g: Detached signature on encrypted binary file verifies cleanly");
+
+            unlink(plain_file);
+            unlink(enc_file);
+            unlink(dec_file);
+            unlink(sig_file);
+            unlink(enc_bin);
+            unlink(enc_bin_sig);
+        }
     }
 
     /* Operation 10: Batch Multi-Key Export, Batch Trust & Batch Deletion */
@@ -730,45 +812,53 @@ static void test_utf8_and_mouse_menus(void)
 
     /*
      * Header ' gt 0.1.0 (unrel) ' is 18 cols + '| ' (2 cols) -> cur_x = 20:
-     *   Menu 0: Crypto   (x=20..27, width=8), gap(28)
-     *   Menu 1: File     (x=29..34, width=6), gap(35)
-     *   Menu 2: Keys     (x=36..41, width=6), gap(42)
-     *   Menu 3: Settings (x=43..52, width=10), gap(53)
-     *   Menu 4: Help     (x=54..59, width=6)
+     *   Menu 0: File     (x=20..25, width=6), gap(26)
+     *   Menu 1: Message  (x=27..35, width=9), gap(36)
+     *   Menu 2: Keys     (x=37..42, width=6), gap(43)
+     *   Menu 3: Settings (x=44..53, width=10), gap(54)
+     *   Menu 4: Help     (x=55..60, width=6)
      */
     bool consumed = false;
     ui_menu_action_t act = ui_menu_handle_mouse(21, 0, BUTTON1_CLICKED, &consumed);
     TEST_ASSERT(consumed && act == MENU_ACTION_NONE && ui_menu_is_active() &&
                 ui_menu_get_active_index() == 0,
-                "Mouse click at leftmost menu slot opens 'Crypto' (placed left of File)");
+                "Mouse click at leftmost menu slot opens 'File'");
 
-    /* Clicking 'Crypto' header again toggles it closed */
+    /* Clicking 'File' header again toggles it closed */
     act = ui_menu_handle_mouse(21, 0, BUTTON1_CLICKED, &consumed);
     TEST_ASSERT(consumed && !ui_menu_is_active(),
-                "Second mouse click on open 'Crypto' header closes dropdown");
+                "Second mouse click on open 'File' header closes dropdown");
 
-    /* Click 'File' header to the right of Crypto (x=30) -> menu index 1 */
-    act = ui_menu_handle_mouse(30, 0, BUTTON1_CLICKED, &consumed);
+    /* Click 'File' header to verify dropdown menu choice dispatches MENU_ACTION_FILE_ENCRYPT */
+    act = ui_menu_handle_mouse(21, 0, BUTTON1_CLICKED, &consumed);
+    TEST_ASSERT(consumed && ui_menu_is_active() && ui_menu_get_active_index() == 0,
+                "Mouse click opens File menu");
+    act = ui_menu_handle_mouse(22, 6, BUTTON1_CLICKED, &consumed);
+    TEST_ASSERT(consumed && act == MENU_ACTION_FILE_ENCRYPT && !ui_menu_is_active(),
+                "Mouse click on 'Encrypt File...' dispatches MENU_ACTION_FILE_ENCRYPT");
+
+    /* Click 'Message' header to the right of File (x=29) -> menu index 1 */
+    act = ui_menu_handle_mouse(29, 0, BUTTON1_CLICKED, &consumed);
     TEST_ASSERT(consumed && ui_menu_is_active() && ui_menu_get_active_index() == 1,
-                "Mouse click on 'File' header opens File dropdown at index 1");
+                "Mouse click on 'Message' header opens Message dropdown at index 1");
 
-    /* Click 'Keys' menu on top bar (x=37) -> menu index 2 */
-    act = ui_menu_handle_mouse(37, 0, BUTTON1_CLICKED, &consumed);
+    /* Click 'Keys' menu on top bar (x=38) -> menu index 2 */
+    act = ui_menu_handle_mouse(38, 0, BUTTON1_CLICKED, &consumed);
     TEST_ASSERT(consumed && ui_menu_is_active() && ui_menu_get_active_index() == 2,
                 "Mouse click on 'Keys' header opens Keys dropdown at index 2");
 
     /* Standalone BUTTON1_RELEASED is ignored so press+release never double-triggers */
-    act = ui_menu_handle_mouse(38, 2, BUTTON1_RELEASED, &consumed);
+    act = ui_menu_handle_mouse(39, 2, BUTTON1_RELEASED, &consumed);
     TEST_ASSERT(!consumed && ui_menu_is_active(),
                 "Standalone BUTTON1_RELEASED does not prematurely trigger or close menu");
 
     /* Click Separator row inside Keys dropdown (item 2 -> y = 2 + 2 = 4) keeps menu open */
-    act = ui_menu_handle_mouse(38, 4, BUTTON1_CLICKED, &consumed);
+    act = ui_menu_handle_mouse(39, 4, BUTTON1_CLICKED, &consumed);
     TEST_ASSERT(consumed && act == MENU_ACTION_NONE && ui_menu_is_active(),
                 "Clicking dropdown separator keeps menu open without dispatching action");
 
     /* Click 'List Public Keys' inside Keys dropdown (item 0 -> y = 2) dispatches action */
-    act = ui_menu_handle_mouse(38, 2, BUTTON1_CLICKED, &consumed);
+    act = ui_menu_handle_mouse(39, 2, BUTTON1_CLICKED, &consumed);
     TEST_ASSERT(consumed && act == MENU_ACTION_KEYS_LIST_PUB && !ui_menu_is_active(),
                 "Mouse click on 'List Public Keys' executes choice and closes dropdown");
 
@@ -883,6 +973,91 @@ static void test_markdown_editor(void)
         free(reloaded);
         unlink(tmp_md);
     }
+
+    /* 3. Text Selection, Shift Navigation, Mouse & Clipboard Actions */
+    gt_editor_action_clear();
+    const char *edit_text = "First line here\nSecond line here\nThird line\n";
+    gt_editor_set_text(edit_text, strlen(edit_text));
+    gt_editor_open();
+
+    /* Mark setting and clearing */
+    TEST_ASSERT(!gt_editor_has_selection(), "Initial editor state has no selection");
+    gt_editor_set_mark();
+    TEST_ASSERT(gt_editor_has_selection(), "gt_editor_set_mark activates selection");
+    gt_editor_clear_mark();
+    TEST_ASSERT(!gt_editor_has_selection(), "gt_editor_clear_mark clears selection");
+
+    /* Ctrl+Space (key 0) sets mark */
+    gt_editor_handle_key(0);
+    TEST_ASSERT(gt_editor_has_selection(), "Ctrl+Space (0) key sets selection mark");
+    gt_editor_clear_mark();
+
+    /* Shift-Right extends selection */
+    gt_editor_handle_key(KEY_SRIGHT);
+    TEST_ASSERT(gt_editor_has_selection(), "Shift+Right (KEY_SRIGHT) extends selection");
+    gt_editor_clear_mark();
+
+    /* Line navigation: Ctrl+E (End) and Ctrl+A (Home) */
+    gt_editor_handle_key(5); /* Ctrl+E */
+    gt_editor_handle_key(1); /* Ctrl+A */
+
+    /* Copy, Cut, Paste on selection */
+    gt_editor_set_text("ABCDEF\n", 7);
+    gt_editor_handle_key(1); /* Home */
+    gt_editor_set_mark();    /* Mark at col 0 */
+    gt_editor_handle_key(KEY_RIGHT);
+    gt_editor_handle_key(KEY_RIGHT);
+    gt_editor_handle_key(KEY_RIGHT); /* cursor at col 3 (ABC selected) */
+    gt_editor_action_copy();
+    gt_editor_handle_key(5); /* End */
+    gt_editor_action_paste();
+    char *pasted = gt_editor_get_text(NULL);
+    TEST_ASSERT(pasted != NULL && strcmp(pasted, "ABCDEFABC\n") == 0,
+                "Selection Copy (Ctrl+C) and Paste (Ctrl+V) appends copied text");
+    free(pasted);
+
+    /* Cut selection */
+    gt_editor_handle_key(1); /* Home */
+    gt_editor_set_mark();    /* Mark at 0 */
+    gt_editor_handle_key(KEY_RIGHT);
+    gt_editor_handle_key(KEY_RIGHT);
+    gt_editor_handle_key(KEY_RIGHT); /* select 'ABC' */
+    gt_editor_action_cut();
+    char *cut_res = gt_editor_get_text(NULL);
+    TEST_ASSERT(cut_res != NULL && strcmp(cut_res, "DEFABC\n") == 0,
+                "Selection Cut (Ctrl+X) removes selected characters from buffer");
+    free(cut_res);
+
+    /* Unix Emacs Kill Line (Ctrl+K) & Yank (Ctrl+Y) */
+    gt_editor_set_text("KillTarget\nSecondLine\n", 22);
+    gt_editor_handle_key(1); /* Home */
+    gt_editor_action_kill_line();
+    char *killed = gt_editor_get_text(NULL);
+    TEST_ASSERT(killed != NULL && strcmp(killed, "\nSecondLine\n") == 0,
+                "gt_editor_action_kill_line (Ctrl+K) kills to end of line");
+    free(killed);
+
+    gt_editor_action_yank();
+    char *yanked = gt_editor_get_text(NULL);
+    TEST_ASSERT(yanked != NULL && strcmp(yanked, "KillTarget\nSecondLine\n") == 0,
+                "gt_editor_action_yank (Ctrl+Y) restores killed line from kill-buffer");
+    free(yanked);
+
+    /* 4. Crypto Message Actions Bypass File Dialog on Empty / Non-PGP Buffer */
+    gt_editor_action_clear();
+    gt_crypto_action_encrypt();
+    TEST_ASSERT(gt_editor_is_open(),
+                "gt_crypto_action_encrypt on empty buffer opens editor without file dialog");
+
+    gt_crypto_action_decrypt();
+    TEST_ASSERT(gt_editor_is_open(),
+                "gt_crypto_action_decrypt on empty buffer prompts in editor without file dialog");
+
+    gt_crypto_action_sign();
+    TEST_ASSERT(gt_editor_is_open(),
+                "gt_crypto_action_sign on empty buffer prompts in editor without file dialog");
+
+    gt_editor_close();
 
     gt_editor_free();
 }

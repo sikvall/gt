@@ -44,7 +44,7 @@ static void print_cli_help(const char *prog_name)
     printf("  -V, --version   Display version and build metadata and exit\n\n");
     printf("TUI Keybindings:\n");
     printf("  F9  / Ctrl+T    Activate top menu bar\n");
-    printf("  Alt+<Letter>    Open menu directly (Alt+C, F, K, S, H)\n");
+    printf("  Alt+<Letter>    Open menu directly (Alt+F, M, K, S, H)\n");
     printf("  Ctrl+N / O / S  New / Open / Save Markdown or PGP message\n");
     printf("  Ctrl+E / D      Encrypt / Decrypt message\n");
     printf("  Ctrl+B / Y      Sign / Verify message\n");
@@ -126,6 +126,18 @@ static bool handle_menu_action(ui_menu_action_t action)
             gt_editor_open();
             gt_editor_action_save();
             break;
+        case MENU_ACTION_FILE_ENCRYPT:
+            gt_crypto_action_encrypt_file();
+            break;
+        case MENU_ACTION_FILE_DECRYPT:
+            gt_crypto_action_decrypt_file();
+            break;
+        case MENU_ACTION_FILE_SIGN:
+            gt_crypto_action_sign_file();
+            break;
+        case MENU_ACTION_FILE_VERIFY:
+            gt_crypto_action_verify_file();
+            break;
         case MENU_ACTION_FILE_COMMAND_LOG:
             gt_key_view_action_preview_cmd();
             break;
@@ -172,16 +184,16 @@ static bool handle_menu_action(ui_menu_action_t action)
             gt_key_view_action_create();
             break;
 
-        case MENU_ACTION_CRYPTO_ENCRYPT:
+        case MENU_ACTION_MSG_ENCRYPT:
             gt_crypto_action_encrypt();
             break;
-        case MENU_ACTION_CRYPTO_DECRYPT:
+        case MENU_ACTION_MSG_DECRYPT:
             gt_crypto_action_decrypt();
             break;
-        case MENU_ACTION_CRYPTO_SIGN:
+        case MENU_ACTION_MSG_SIGN:
             gt_crypto_action_sign();
             break;
-        case MENU_ACTION_CRYPTO_VERIFY:
+        case MENU_ACTION_MSG_VERIFY:
             gt_crypto_action_verify();
             break;
 
@@ -253,7 +265,7 @@ int main(int argc, char *argv[])
     noecho();
     keypad(stdscr, TRUE);
     curs_set(0);
-    mousemask(ALL_MOUSE_EVENTS, NULL);
+    mousemask(ALL_MOUSE_EVENTS | REPORT_MOUSE_POSITION, NULL);
     mouseinterval(100);
 
     /* Low ESC delay for responsive Alt+<Key> hotkeys without 1-second lag */

@@ -120,7 +120,19 @@ so it never conflicts with desktop window manager fullscreen toggles.
 .SS Top-Level Menus (Alt + First Letter)
 No two top-level menus share the same starting letter (ordered left to right):
 .TP
-.BR Alt+C " \- " Crypto
+.BR Alt+F " \- " File
+New Message
+.RB ( Ctrl+N ),
+Open File
+.RB ( Ctrl+O ),
+Save Message
+.RB ( Ctrl+S ),
+Encrypt File (with checkboxes for ASCII Armor vs Binary output, inline signing,
+and detached signature creation), Decrypt File, Sign File, Verify File Signature,
+Command Log (full GPG command preview), and Exit
+.RB ( F10 / F12 ).
+.TP
+.BR Alt+M " \- " Message
 Encrypt Message
 .RB ( Ctrl+E ),
 Decrypt Message
@@ -129,16 +141,6 @@ Sign Message
 .RB ( Ctrl+B ),
 and Verify Sign
 .RB ( Ctrl+Y ).
-.TP
-.BR Alt+F " \- " File
-New Message
-.RB ( Ctrl+N ),
-Open File
-.RB ( Ctrl+O ),
-Save Message
-.RB ( Ctrl+S ),
-Command Log (full GPG command preview), and Exit
-.RB ( F10 / F12 ).
 .TP
 .BR Alt+K " \- " Keys
 List Public Keys, List Secret Keys, Search Keys, Import Key, Export Selected,
@@ -195,11 +197,48 @@ and thematic rules
 OpenPGP ASCII-armor banners
 .RB ( "\-\-\-\-\-BEGIN PGP MESSAGE\-\-\-\-\-" ,
 .BR "\-\-\-\-\-BEGIN PGP SIGNED MESSAGE\-\-\-\-\-" ).
-.SS Crypto Operations (Alt+C)
+.SS Editor Navigation, Marking, and Clipboard
+.TP
+.BR Ctrl+A " / " Home
+Move cursor to the beginning of the current line.
+.TP
+.BR Ctrl+E " / " End
+Move cursor to the end of the current line.
+.TP
+.B Ctrl+Space
+Set an anchor mark to begin keyboard text selection. Moving the cursor with arrow keys or Home/End expands the selected region.
+.TP
+.BR Shift+Left " / " Shift+Right " / " Shift+Up " / " Shift+Down
+Extend the active text selection character by character or line by line (along with
+.BR Shift+Home " and " Shift+End ).
+.TP
+.B Mouse Selection
+Click and drag across the editor text viewport to highlight a text range; double-click to select an entire word.
+.TP
+.BR Ctrl+C " (" Copy ")"
+Copy the active selection (or current line if no selection is active) to the clipboard.
+.TP
+.BR Ctrl+X " (" Cut ")"
+Cut the active selection (or current line) to the clipboard.
+.TP
+.BR Ctrl+V " (" Paste ")"
+Paste clipboard text at the cursor position (replacing any active selection).
+.TP
+.BR Ctrl+K " (" Kill Line ")"
+Unix standard line kill: kills from cursor to end of line (or kills active selection) into the kill-buffer.
+.TP
+.BR Ctrl+Y " (" Yank ")"
+Unix standard yank: restores killed text from the kill-buffer at the cursor position.
+.TP
+.B Esc
+Clear the active selection mark or hide the editor back to the welcome screen (keeping buffer contents in memory).
+.SS Message Operations (Alt+M)
+Message menu operations act directly on the Markdown editor buffer, bypassing file dialogues
+(standalone file operations are located in the File menu):
 .TP
 .BR "Encrypt Message" " (" Ctrl+E ")"
-Encrypts the active editor buffer (or prompts via the File Dialog to load a
-file when the buffer is empty). Inside the Encrypt modal, press
+Encrypts the active editor buffer directly. If the buffer is empty, activates the editor so
+the message can be written or pasted first. Inside the Encrypt modal, press
 .BR Space " or " Insert
 (or click) to mark one or multiple
 .B [x]
@@ -210,7 +249,7 @@ or press
 to toggle Symmetric passphrase encryption
 .RB ( \-\-symmetric ).
 Optionally choose a local secret key to sign the message simultaneously
-.RB ( \-\-sign ).
+.RB ( \-\-sign " / " "Sign First" " / " F3 ).
 The resulting ASCII-armored OpenPGP message replaces the editor buffer ready to
 save
 .RB ( Ctrl+S )
@@ -218,18 +257,13 @@ or copy
 .RB ( Ctrl+C ).
 .TP
 .BR "Decrypt Message" " (" Ctrl+D ")"
-If the editor buffer contains an OpenPGP message block, decrypts it directly;
-otherwise opens the File Dialog to read an ASCII-armored
-.RB ( .asc )
-or binary
-.RB ( .gpg )
-file from disk. Prompts for an optional passphrase, loads the decrypted
-Markdown or plain text into the editor, and displays any embedded signature
-verification status on the status line.
+Decrypts an OpenPGP message block directly in the active editor buffer. Prompts for an optional
+passphrase, loads decrypted Markdown or plain text into the editor, and displays any embedded
+signature verification status on the status line.
 .TP
 .BR "Sign Message" " (" Ctrl+B ")"
-Signs the active editor buffer (or a chosen file) with a selected local secret
-key in either human-readable Clearsign format
+Signs the active editor buffer directly with a selected local secret key in either human-readable
+Clearsign format
 .RB ( \-\-clearsign )
 or Detached Armored Signature format
 .RB ( "\-\-armor \-\-detach\-sign" ),

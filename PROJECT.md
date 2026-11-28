@@ -21,8 +21,8 @@ In addition to easing day-to-day operations, **a core objective of `gt` is educa
 >   - **Byobu / Terminal Multiplexer Rule**: Every function key (F-key) MUST have a corresponding **Ctrl-key alternative** so users inside Byobu, tmux, or screen can operate the TUI without multiplexer key conflicts.
 >   - **Direct Menu Access**: `ALT + First Letter` opens the specific menu directly (e.g. `Alt+F` for File, `Alt+S` for Settings).
 >   - **Strict Menu Letter Rule**: No two menus may start with the same first letter (ordered left-to-right):
->     - **C**rypto (`Alt+C`)
->     - **F**ile (`Alt+F`)
+>     - **F**ile (`Alt+F`): New Message, Open File, Save Message, Encrypt File, Decrypt File, Sign File, Verify File Signature, Command Log, Exit
+>     - **M**essage (`Alt+M`): Encrypt Message, Decrypt Message, Sign Message, Verify Sign
 >     - **K**eys (`Alt+K`)
 >     - **S**ettings (`Alt+S`)
 >     - **H**elp (`Alt+H`)
@@ -73,9 +73,10 @@ In addition to easing day-to-day operations, **a core objective of `gt` is educa
    - Decrypt messages and files, showing signature verification status and signer identity.
 
 5. **Integrated Notepad Editor**:
-   - Simple built-in text editor to draft, view, and manipulate text in-app.
-   - Direct "Encrypt & Save" workflow: compose text -> select recipient(s) -> save encrypted output to file.
-   - Direct "Open & Decrypt" / "Copy" workflow: decrypt text into the notepad -> edit or copy out.
+   - Built-in full-screen UTF-8 text editor with live Markdown & OpenPGP armor syntax highlighting.
+   - Text selection with mouse drag, double-click word, `Ctrl+Space` anchor mark, and `Shift+Arrows` navigation.
+   - Standard clipboard operations (`Ctrl+C`, `Ctrl+X`, `Ctrl+V`), Unix Emacs line killing (`Ctrl+K`) and yank (`Ctrl+Y`), and line navigation (`Ctrl+A` / `Home`, `Ctrl+E` / `End`).
+   - Direct Message encryption/decryption/signing workflow acting directly on the editor buffer without file dialogues.
 
 ---
 
@@ -104,7 +105,7 @@ In addition to easing day-to-day operations, **a core objective of `gt` is educa
 | **Quit** | `F10` or `F12` | `Ctrl+Q` or `Alt+X` | Exit application cleanly |
 | **Fullscreen** | `F11` | *(Reserved)* | **Ignored** by `gt` (reserved for window managers) |
 | **Help** | `F1` | `Ctrl+G` | View shortcuts and command reference |
-| **Direct Menus**| - | `Alt+<Letter>` | Direct dropdown (`Alt+C`, `Alt+F`, `Alt+K`, `Alt+S`, `Alt+H`) |
+| **Direct Menus**| - | `Alt+<Letter>` | Direct dropdown (`Alt+F`, `Alt+M`, `Alt+K`, `Alt+S`, `Alt+H`) |
 
 ---
 
@@ -176,7 +177,7 @@ gt/
 
 - **Version**: `0.1.0 (unrel)`
 - **Key Management**: Complete (Creation, Import, Batch Trust, Batch Export, Sign, Batch Delete, Update Key Info, Revoke).
-- **Markdown Editor & Crypto**: Complete (Full-screen Markdown-aware editor, Encrypt, Decrypt, Sign, Verify).
-- **File Dialog & UI**: Complete (UEI-tema default + 8 themes, UTF-8 display-column alignment, mouse clicks).
-- **Test Suite**: 162 / 162 unit & isolated-`GNUPGHOME` integration tests passing (100%).
+- **Markdown Editor & Crypto**: Complete (Full-screen Markdown-aware editor with visual text selection, kill/yank, C-a/C-e, Message Encrypt/Decrypt/Sign/Verify, File Encrypt/Decrypt/Sign/Verify).
+- **File Dialog & UI**: Complete (UEI-tema default + 8 themes, UTF-8 display-column alignment, aligned dialog labels on ':', recessed fields, mouse clicks).
+- **Test Suite**: 184 / 184 unit & isolated-`GNUPGHOME` integration tests passing (100%).
 - **Next Logical Step**: Milestone 5 — Settings dialogs (GPG path, keyserver, display options) & Packaging polish.

@@ -507,7 +507,8 @@ int gt_cmd_build_list_keys(const char *argv[GT_CMD_MAX_ARGS],
 int gt_cmd_build_encrypt(const char *argv[GT_CMD_MAX_ARGS],
                          const char *const recipients[], int recipient_count,
                          bool armor, const char *signer_fpr,
-                         const char *passphrase, const char *outfile)
+                         const char *passphrase, const char *infile,
+                         const char *outfile)
 {
     if (!argv) {
         return 0;
@@ -559,6 +560,54 @@ int gt_cmd_build_encrypt(const char *argv[GT_CMD_MAX_ARGS],
         argv[argc++] = "--symmetric";
     }
 
+    if (infile && infile[0] != '\0' && argc < GT_CMD_MAX_ARGS - 1) {
+        argv[argc++] = infile;
+    }
+
+    argv[argc] = NULL;
+    return argc;
+}
+
+int gt_cmd_build_sign_file(const char *argv[GT_CMD_MAX_ARGS],
+                           const char *signer_fpr, bool clearsign, bool armor,
+                           const char *passphrase, const char *infile,
+                           const char *outfile)
+{
+    if (!argv || !infile || infile[0] == '\0') {
+        return 0;
+    }
+
+    int argc = 0;
+    argv[argc++] = "gpg";
+    argv[argc++] = "--batch";
+    argv[argc++] = "--yes";
+    argv[argc++] = "--pinentry-mode";
+    argv[argc++] = "loopback";
+    argv[argc++] = "--passphrase";
+    argv[argc++] = passphrase ? passphrase : "";
+    argv[argc++] = "--status-fd";
+    argv[argc++] = "3";
+
+    if (signer_fpr && signer_fpr[0] != '\0') {
+        argv[argc++] = "--local-user";
+        argv[argc++] = signer_fpr;
+    }
+
+    if (outfile && outfile[0] != '\0') {
+        argv[argc++] = "--output";
+        argv[argc++] = outfile;
+    }
+
+    if (clearsign) {
+        argv[argc++] = "--clearsign";
+    } else {
+        if (armor) {
+            argv[argc++] = "--armor";
+        }
+        argv[argc++] = "--detach-sign";
+    }
+
+    argv[argc++] = infile;
     argv[argc] = NULL;
     return argc;
 }
