@@ -238,6 +238,12 @@ default) and Markdown
 .RB ( .md ,
 live Markdown syntax highlighting).
 .TP
+.BR Ctrl+W " (" "Text Wrapping" ")"
+Open the Text Wrapping dialog to change the auto-wrap column (default: 78,
+indicated on the top column ruler with an amber
+.B v
+marker) or turn text wrapping off completely.
+.TP
 .B Esc
 Clear the active selection mark or hide the editor (prompting
 .B "Are you sure? [y/n]"
@@ -247,7 +253,9 @@ Message menu operations act directly on the Markdown editor buffer, bypassing fi
 (standalone file operations are located in the File menu):
 .TP
 .BR "Encrypt Message" " (" Ctrl+R ")"
-Encrypts the active editor buffer directly. If the buffer is empty, activates the editor so
+If a section of text is currently marked in the editor, encrypts and replaces
+only that marked section in place; otherwise encrypts the entire active editor
+buffer. If the buffer is empty, activates the editor so
 the message can be written or pasted first. Inside the Encrypt modal, press
 .BR Space " or " Insert
 (or click) to mark one or multiple
@@ -267,9 +275,11 @@ or copy
 .RB ( Ctrl+C ).
 .TP
 .BR "Decrypt Message" " (" Ctrl+D ")"
-Decrypts an OpenPGP message block directly in the active editor buffer. Prompts for an optional
-passphrase, loads decrypted Markdown or plain text into the editor, and displays any embedded
-signature verification status on the status line.
+Decrypts OpenPGP message block(s) directly in the active editor buffer (or
+inside the marked selection if one is active) while preserving all unencrypted
+text outside the encrypted block(s), allowing free mixing of plaintext and
+encrypted sections. Prompts for an optional passphrase and displays any
+embedded signature verification status on the status line.
 .TP
 .BR "Sign Message" " (" Ctrl+B ")"
 Signs the active editor buffer directly with a selected local secret key in either human-readable

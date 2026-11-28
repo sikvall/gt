@@ -655,6 +655,43 @@ static void test_key_ops_integration(void)
                         strstr(fbin_ver_sum, "GOOD signature") != NULL,
                         "File Op 9g: Detached signature on encrypted binary file verifies cleanly");
 
+            /* Mixed unencrypted + encrypted buffer decryption (preserves surrounding text) */
+            char *part1_enc = NULL;
+            char *part2_enc = NULL;
+            bool m1_ok = gt_ops_encrypt_buffer("Secret Alpha", 12,
+                                               file_recipients, 1, NULL, "",
+                                               &part1_enc, cmd_log, sizeof(cmd_log),
+                                               err_buf, sizeof(err_buf));
+            bool m2_ok = gt_ops_encrypt_buffer("Secret Beta\n", 12,
+                                               file_recipients, 1, NULL, "",
+                                               &part2_enc, cmd_log, sizeof(cmd_log),
+                                               err_buf, sizeof(err_buf));
+            if (m1_ok && m2_ok && part1_enc && part2_enc) {
+                char mixed_in[8192];
+                snprintf(mixed_in, sizeof(mixed_in),
+                         "Public Header\n%s\nPlain Middle\n%sPublic Footer\n",
+                         part1_enc, part2_enc);
+                char *mixed_out = NULL;
+                size_t mixed_out_len = 0;
+                int blocks_dec = 0;
+                bool mdec_ok = gt_ops_decrypt_mixed_buffer(
+                    mixed_in, strlen(mixed_in), "",
+                    &mixed_out, &mixed_out_len, &blocks_dec,
+                    f_sig_sum, sizeof(f_sig_sum),
+                    cmd_log, sizeof(cmd_log),
+                    err_buf, sizeof(err_buf));
+                TEST_ASSERT(mdec_ok && blocks_dec == 2 && mixed_out != NULL &&
+                            strstr(mixed_out, "Public Header\n") != NULL &&
+                            strstr(mixed_out, "Secret Alpha") != NULL &&
+                            strstr(mixed_out, "Plain Middle\n") != NULL &&
+                            strstr(mixed_out, "Secret Beta\n") != NULL &&
+                            strstr(mixed_out, "Public Footer\n") != NULL,
+                            "Crypto 9h: Mixed decrypt preserves unencrypted text and decrypts all PGP blocks");
+                free(mixed_out);
+            }
+            free(part1_enc);
+            free(part2_enc);
+
             unlink(plain_file);
             unlink(enc_file);
             unlink(dec_file);
@@ -1069,6 +1106,52 @@ static void test_markdown_editor(void)
     gt_editor_handle_key(12); /* Ctrl+L */
     TEST_ASSERT(!gt_editor_is_markdown_mode(),
                 "Ctrl+L (12) toggles editor back to plain text (.txt) mode");
+
+    /* Default 78-column text wrapping, custom wrap column, and wrap disable */
+    TEST_ASSERT(gt_editor_get_wrap_col() == 78,
+                "Editor defaults to text wrapping at 78 columns");
+    gt_editor_set_wrap_col(20);
+    TEST_ASSERT(gt_editor_get_wrap_col() == 20,
+                "gt_editor_set_wrap_col updates active wrap column");
+    gt_editor_set_text("", 0);
+    const char *wrap_input = "Hello world wrapping test";
+    for (size_t i = 0; i < strlen(wrap_input); i++) {
+        gt_editor_handle_key((unsigned char)wrap_input[i]);
+    }
+    char *wrapped = gt_editor_get_text(NULL);
+    TEST_ASSERT(wrapped != NULL && strcmp(wrapped, "Hello world wrapping\ntest\n") == 0,
+                "Auto-wrap breaks lines cleanly at word boundary when exceeding wrap column");
+    free(wrapped);
+
+    gt_editor_set_wrap_col(0);
+    TEST_ASSERT(gt_editor_get_wrap_col() == 0,
+                "gt_editor_set_wrap_col(0) disables text wrapping");
+    gt_editor_set_text("", 0);
+    for (size_t i = 0; i < strlen(wrap_input); i++) {
+        gt_editor_handle_key((unsigned char)wrap_input[i]);
+    }
+    char *unwrapped = gt_editor_get_text(NULL);
+    TEST_ASSERT(unwrapped != NULL && strcmp(unwrapped, "Hello world wrapping test\n") == 0,
+                "Disabling text wrapping keeps long lines unwrapped");
+    free(unwrapped);
+
+    /* Marked selection extraction & in-place replacement (used by Encrypt Selection) */
+    gt_editor_set_text("Header\nSecret Part\nFooter\n", 26);
+    gt_editor_handle_key(KEY_DOWN); /* line 1: "Secret Part" */
+    gt_editor_handle_key(1);        /* Home */
+    gt_editor_set_mark();
+    gt_editor_handle_key(5);        /* End */
+    size_t sel_len = 0;
+    char *sel_txt = gt_editor_get_selected_text(&sel_len);
+    TEST_ASSERT(sel_txt != NULL && sel_len == 11 && strcmp(sel_txt, "Secret Part") == 0,
+                "gt_editor_get_selected_text extracts only the marked section");
+    free(sel_txt);
+    TEST_ASSERT(gt_editor_replace_selection("[ENCRYPTED]", 11),
+                "gt_editor_replace_selection replaces marked range in place");
+    char *after_rep = gt_editor_get_text(NULL);
+    TEST_ASSERT(after_rep != NULL && strcmp(after_rep, "Header\n[ENCRYPTED]\nFooter\n") == 0,
+                "Replacing marked selection preserves surrounding buffer text");
+    free(after_rep);
 
     /* 4. Crypto Message Actions Bypass File Dialog on Empty / Non-PGP Buffer */
     gt_editor_action_clear();

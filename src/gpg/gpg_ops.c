@@ -584,6 +584,157 @@ bool gt_ops_decrypt_buffer(const char *ciphertext, size_t cipher_len,
     return success;
 }
 
+/**
+ * @brief Append raw bytes to a dynamically growing output buffer.
+ */
+static bool mixed_buf_append(char **buf, size_t *len, size_t *cap,
+                             const char *data, size_t n)
+{
+    if (n == 0) return true;
+    if (*len + n + 1 > *cap) {
+        size_t new_cap = (*cap == 0) ? 1024 : *cap * 2;
+        while (new_cap < *len + n + 1) {
+            new_cap *= 2;
+        }
+        char *grown = (char *)realloc(*buf, new_cap);
+        if (!grown) return false;
+        *buf = grown;
+        *cap = new_cap;
+    }
+    memcpy(*buf + *len, data, n);
+    *len += n;
+    (*buf)[*len] = '\0';
+    return true;
+}
+
+bool gt_ops_decrypt_mixed_buffer(const char *input, size_t input_len,
+                                 const char *passphrase,
+                                 char **out_text, size_t *out_len,
+                                 int *out_blocks,
+                                 char *sig_summary, size_t sig_cap,
+                                 char *cmd_out, size_t cmd_cap,
+                                 char *err_out, size_t err_cap)
+{
+    if (out_text) *out_text = NULL;
+    if (out_len) *out_len = 0;
+    if (out_blocks) *out_blocks = 0;
+    if (sig_summary && sig_cap > 0) sig_summary[0] = '\0';
+
+    if (!input || input_len == 0 || !out_text) {
+        return false;
+    }
+
+    static const char BEGIN_TAG[] = "-----BEGIN PGP MESSAGE-----";
+    static const char END_TAG[]   = "-----END PGP MESSAGE-----";
+    const size_t end_tag_len = sizeof(END_TAG) - 1;
+
+    /* Ensure null-terminated view for strstr scanning */
+    char *scan_buf = (char *)malloc(input_len + 1);
+    if (!scan_buf) return false;
+    memcpy(scan_buf, input, input_len);
+    scan_buf[input_len] = '\0';
+
+    char *acc = NULL;
+    size_t acc_len = 0;
+    size_t acc_cap = 0;
+    int blocks = 0;
+    size_t pos = 0;
+    bool all_ok = true;
+
+    while (pos < input_len) {
+        const char *bptr = strstr(scan_buf + pos, BEGIN_TAG);
+        if (!bptr) {
+            /* Append remaining unencrypted tail verbatim */
+            if (!mixed_buf_append(&acc, &acc_len, &acc_cap,
+                                  scan_buf + pos, input_len - pos)) {
+                all_ok = false;
+            }
+            break;
+        }
+
+        size_t b_off = (size_t)(bptr - scan_buf);
+        const char *eptr = strstr(bptr, END_TAG);
+        if (!eptr) {
+            /* Unterminated PGP block: hand remainder directly to gpg for proper error */
+            char *plain = NULL;
+            size_t plen = 0;
+            bool ok = gt_ops_decrypt_buffer(bptr, input_len - b_off, passphrase,
+                                            &plain, &plen,
+                                            sig_summary, sig_cap,
+                                            cmd_out, cmd_cap,
+                                            err_out, err_cap);
+            free(plain);
+            all_ok = ok;
+            break;
+        }
+
+        /* Preserve any unencrypted text preceding this PGP block */
+        if (b_off > pos) {
+            if (!mixed_buf_append(&acc, &acc_len, &acc_cap,
+                                  scan_buf + pos, b_off - pos)) {
+                all_ok = false;
+                break;
+            }
+        }
+
+        size_t block_end = (size_t)(eptr - scan_buf) + end_tag_len;
+        size_t cipher_end = block_end;
+        if (cipher_end < input_len && scan_buf[cipher_end] == '\r') cipher_end++;
+        if (cipher_end < input_len && scan_buf[cipher_end] == '\n') cipher_end++;
+
+        char *plain = NULL;
+        size_t plen = 0;
+        char block_sig[256] = {0};
+        bool ok = gt_ops_decrypt_buffer(scan_buf + b_off, cipher_end - b_off, passphrase,
+                                        &plain, &plen,
+                                        block_sig, sizeof(block_sig),
+                                        cmd_out, cmd_cap,
+                                        err_out, err_cap);
+        if (!ok || !plain) {
+            free(plain);
+            all_ok = false;
+            break;
+        }
+
+        if (block_sig[0] != '\0' && sig_summary && sig_cap > 0) {
+            snprintf(sig_summary, sig_cap, "%s", block_sig);
+        }
+
+        if (!mixed_buf_append(&acc, &acc_len, &acc_cap, plain, plen)) {
+            free(plain);
+            all_ok = false;
+            break;
+        }
+
+        /*
+         * If decrypted plaintext already ends with a newline, consume the
+         * armor footer's single trailing newline so we don't double-space
+         * surrounding text; otherwise keep it so following lines stay separate.
+         */
+        bool plain_ends_nl = (plen > 0 && plain[plen - 1] == '\n');
+        free(plain);
+
+        blocks++;
+        pos = plain_ends_nl ? cipher_end : block_end;
+    }
+
+    free(scan_buf);
+
+    if (!all_ok || blocks == 0) {
+        free(acc);
+        return false;
+    }
+
+    if (!acc) {
+        acc = strdup("");
+        acc_len = 0;
+    }
+    *out_text = acc;
+    if (out_len) *out_len = acc_len;
+    if (out_blocks) *out_blocks = blocks;
+    return true;
+}
+
 bool gt_ops_sign_buffer(const char *plaintext, size_t plain_len,
                         const char *signer_fpr, bool clearsign,
                         const char *passphrase,

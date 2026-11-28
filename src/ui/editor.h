@@ -128,6 +128,50 @@ void gt_editor_set_markdown_mode(bool enabled);
 void gt_editor_toggle_markdown_mode(void);
 
 /**
+ * @brief Retrieve the active text-wrapping column (0 = wrapping disabled).
+ *
+ * Defaults to 78 columns.
+ *
+ * @return Active wrap column (> 0) or 0 if wrapping is off.
+ */
+int gt_editor_get_wrap_col(void);
+
+/**
+ * @brief Set the text-wrapping column (<= 0 disables wrapping).
+ *
+ * @param[in] col Desired wrap column (e.g. 78), or 0 to disable wrapping.
+ */
+void gt_editor_set_wrap_col(int col);
+
+/**
+ * @brief Open the interactive Text Wrapping configuration dialog (Ctrl+W).
+ */
+void gt_editor_action_config_wrap(void);
+
+/**
+ * @brief Retrieve a newly allocated copy of the currently marked selection.
+ *
+ * Returns NULL if no non-empty text selection is active.
+ * Caller must free() the returned buffer.
+ *
+ * @param[out] out_len Optional pointer receiving selection byte length.
+ * @return Heap-allocated UTF-8 selection string, or NULL if nothing is selected.
+ */
+char *gt_editor_get_selected_text(size_t *out_len);
+
+/**
+ * @brief Replace the currently marked selection with @p text.
+ *
+ * Deletes the marked range, inserts @p text at that position, clears the
+ * selection mark, and marks the buffer modified.
+ *
+ * @param[in] text Replacement UTF-8 string.
+ * @param[in] len  Byte length of @p text.
+ * @return true if a selection was replaced, false if no selection was active.
+ */
+bool gt_editor_replace_selection(const char *text, size_t len);
+
+/**
  * @brief Replace the entire editor buffer with a UTF-8 string.
  *
  * Splits @p text on '\n' (stripping optional '\r') into editable lines and

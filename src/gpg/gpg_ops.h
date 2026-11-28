@@ -215,6 +215,35 @@ bool gt_ops_decrypt_buffer(const char *ciphertext, size_t cipher_len,
                            char *err_out, size_t err_cap);
 
 /**
+ * @brief 10b. Decrypt one or more ASCII-armored OpenPGP blocks inside a mixed buffer.
+ *
+ * Preserves all unencrypted text before, between, and after OpenPGP
+ * `-----BEGIN PGP MESSAGE-----` ... `-----END PGP MESSAGE-----` blocks,
+ * replacing only the encrypted block(s) with their decrypted plaintext.
+ *
+ * @param[in]  input           Buffer containing mixed unencrypted text and PGP block(s).
+ * @param[in]  input_len       Byte length of input.
+ * @param[in]  passphrase      Optional secret key or symmetric passphrase (may be NULL).
+ * @param[out] out_text        Heap-allocated combined result (caller must free).
+ * @param[out] out_len         Byte length of @p out_text.
+ * @param[out] out_blocks      Optional count of decrypted PGP blocks.
+ * @param[out] sig_summary     Optional buffer receiving signature status if signed.
+ * @param[in]  sig_cap         Capacity of sig_summary.
+ * @param[out] cmd_out         Optional buffer receiving executed CLI command.
+ * @param[in]  cmd_cap         Capacity of cmd_out.
+ * @param[out] err_out         Optional buffer receiving error details.
+ * @param[in]  err_cap         Capacity of err_out.
+ * @return true if at least one PGP block was found and all blocks decrypted cleanly.
+ */
+bool gt_ops_decrypt_mixed_buffer(const char *input, size_t input_len,
+                                 const char *passphrase,
+                                 char **out_text, size_t *out_len,
+                                 int *out_blocks,
+                                 char *sig_summary, size_t sig_cap,
+                                 char *cmd_out, size_t cmd_cap,
+                                 char *err_out, size_t err_cap);
+
+/**
  * @brief 11. Sign a message buffer (clearsign or detached ASCII signature).
  *
  * @param[in]  plaintext   Input message buffer to sign.

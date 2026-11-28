@@ -61,6 +61,10 @@ void gt_crypto_action_encrypt(void)
         return;
     }
 
+    size_t sel_len = 0;
+    char *sel_text = gt_editor_get_selected_text(&sel_len);
+    bool encrypting_selection = (sel_text != NULL && sel_len > 0);
+
     gt_keyring_t pub_ring;
     gt_keyring_t sec_ring;
     gt_keyring_init(&pub_ring);
@@ -126,7 +130,10 @@ void gt_crypto_action_encrypt(void)
 
     while (1) {
         ui_draw_framed_box(win_y, win_x, win_h, win_w,
-                           " Encrypt Message (OpenPGP ASCII-Armored) ", true);
+                           encrypting_selection
+                           ? " Encrypt Marked Selection (OpenPGP ASCII-Armored) "
+                           : " Encrypt Message (OpenPGP ASCII-Armored) ",
+                           true);
 
         /* Mode selector (colon-aligned) */
         ui_draw_field_label(win_y + 1, colon_x, "Mode");
@@ -354,6 +361,7 @@ void gt_crypto_action_encrypt(void)
 
     if (!confirmed) {
         memset(passphrase, 0, sizeof(passphrase));
+        free(sel_text);
         gt_keyring_free(&pub_ring);
         gt_keyring_free(&sec_ring);
         ui_status_set(UI_STATUS_INFO, "Encryption cancelled.");
@@ -383,7 +391,11 @@ void gt_crypto_action_encrypt(void)
     }
 
     size_t plain_len = 0;
-    char *plain = gt_editor_get_text(&plain_len);
+    char *plain = encrypting_selection ? sel_text : gt_editor_get_text(&plain_len);
+    if (encrypting_selection) {
+        plain_len = sel_len;
+        sel_text = NULL;
+    }
     char *armored = NULL;
     char cmd_str[1024] = {0};
     char err_str[2048] = {0};
@@ -405,14 +417,22 @@ void gt_crypto_action_encrypt(void)
     gt_keyring_free(&sec_ring);
 
     if (ok && armored) {
-        gt_editor_set_text(armored, strlen(armored));
+        if (encrypting_selection) {
+            gt_editor_replace_selection(armored, strlen(armored));
+        } else {
+            gt_editor_set_text(armored, strlen(armored));
+        }
         free(armored);
         if (symmetric_mode) {
             ui_status_set(UI_STATUS_SUCCESS,
-                          "Encrypted symmetrically (--symmetric). Ctrl+S to Save, Ctrl+C to Copy.");
+                          encrypting_selection
+                          ? "Encrypted marked selection symmetrically (--symmetric)."
+                          : "Encrypted symmetrically (--symmetric). Ctrl+S to Save, Ctrl+C to Copy.");
         } else {
             ui_status_set(UI_STATUS_SUCCESS,
-                          "Encrypted%s to %d recipient(s). Ctrl+S to Save .asc, Ctrl+C to Copy.",
+                          encrypting_selection
+                          ? "Encrypted%s marked selection to %d recipient(s)."
+                          : "Encrypted%s to %d recipient(s). Ctrl+S to Save .asc, Ctrl+C to Copy.",
                           signer_fpr ? " & signed" : "", rec_count);
         }
     } else {
@@ -434,8 +454,22 @@ void gt_crypto_action_decrypt(void)
     gt_key_view_close();
     gt_editor_open();
 
+    size_t sel_len = 0;
+    char *sel_text = gt_editor_get_selected_text(&sel_len);
+    bool decrypting_selection = (sel_text != NULL && sel_len > 0 &&
+                                 strstr(sel_text, "-----BEGIN PGP MESSAGE-----") != NULL);
+
     size_t ed_len = 0;
-    char *ed_text = gt_editor_get_text(&ed_len);
+    char *ed_text = NULL;
+    if (decrypting_selection) {
+        ed_text = sel_text;
+        ed_len = sel_len;
+        sel_text = NULL;
+    } else {
+        free(sel_text);
+        sel_text = NULL;
+        ed_text = gt_editor_get_text(&ed_len);
+    }
 
     if (!ed_text || ed_len == 0 || strstr(ed_text, "-----BEGIN PGP MESSAGE-----") == NULL) {
         free(ed_text);
@@ -446,7 +480,11 @@ void gt_crypto_action_decrypt(void)
 
     char *cipher_buf = ed_text;
     size_t cipher_len = ed_len;
-    char source_label[256] = "Active Editor Buffer";
+    char source_label[256];
+    snprintf(source_label, sizeof(source_label), "%s",
+             decrypting_selection
+             ? "Marked Selection (preserves outside text)"
+             : "Active Editor Buffer (preserves unencrypted text)");
 
     int win_w = (COLS > 68) ? 66 : (COLS - 2);
     int win_h = 9;
@@ -537,31 +575,36 @@ void gt_crypto_action_decrypt(void)
 
     char *plain = NULL;
     size_t plain_len = 0;
+    int blocks_decrypted = 0;
     char sig_summary[256] = {0};
     char cmd_str[1024] = {0};
     char err_str[2048] = {0};
 
-    bool ok = gt_ops_decrypt_buffer(cipher_buf, cipher_len, passphrase,
-                                    &plain, &plain_len,
-                                    sig_summary, sizeof(sig_summary),
-                                    cmd_str, sizeof(cmd_str),
-                                    err_str, sizeof(err_str));
+    bool ok = gt_ops_decrypt_mixed_buffer(cipher_buf, cipher_len, passphrase,
+                                          &plain, &plain_len, &blocks_decrypted,
+                                          sig_summary, sizeof(sig_summary),
+                                          cmd_str, sizeof(cmd_str),
+                                          err_str, sizeof(err_str));
     memset(passphrase, 0, sizeof(passphrase));
     free(cipher_buf);
 
     if (ok && plain) {
         gt_key_view_close();
         gt_editor_open();
-        gt_editor_set_text(plain, plain_len);
+        if (decrypting_selection) {
+            gt_editor_replace_selection(plain, plain_len);
+        } else {
+            gt_editor_set_text(plain, plain_len);
+        }
         free(plain);
 
         if (sig_summary[0] != '\0') {
-            ui_status_set(UI_STATUS_SUCCESS, "Decrypted (%zu bytes) | %s",
-                          plain_len, sig_summary);
+            ui_status_set(UI_STATUS_SUCCESS, "Decrypted %d block(s) | %s",
+                          blocks_decrypted, sig_summary);
         } else {
             ui_status_set(UI_STATUS_SUCCESS,
-                          "Decrypted %zu bytes into Markdown editor. Ctrl+S to Save, Ctrl+C to Copy.",
-                          plain_len);
+                          "Decrypted %d OpenPGP block(s) (surrounding text preserved).",
+                          blocks_decrypted);
         }
     } else {
         free(plain);

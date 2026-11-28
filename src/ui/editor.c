@@ -53,6 +53,7 @@ typedef struct {
     bool is_open;            /**< True when editor occupies client workspace */
     bool is_modified;        /**< True when buffer has unsaved changes */
     bool markdown_mode;      /**< False = plain text (.txt, default), True = Markdown (.md) */
+    int wrap_col;            /**< Auto-wrap column (default 78; 0 = disabled) */
     char filepath[512];      /**< Associated file path, or "" if untitled */
     char **lines;            /**< Dynamic array of null-terminated UTF-8 lines */
     int line_count;          /**< Active line count (always >= 1 when initialized) */
@@ -372,6 +373,7 @@ void gt_editor_init(void)
     s_ed.filepath[0] = '\0';
     s_ed.is_modified = false;
     s_ed.markdown_mode = false; /* Default to plain text (.txt) */
+    s_ed.wrap_col = 78;         /* Default text wrapping at 78 columns */
     s_ed.cur_row = 0;
     s_ed.cur_col_byte = 0;
     s_ed.scroll_row = 0;
@@ -542,6 +544,152 @@ void gt_editor_toggle_markdown_mode(void)
     } else {
         ui_status_set(UI_STATUS_INFO,
                       "Editor format: Plain Text (.txt) (Ctrl+L to switch to .md).");
+    }
+}
+
+int gt_editor_get_wrap_col(void)
+{
+    ensure_init();
+    return s_ed.wrap_col;
+}
+
+void gt_editor_set_wrap_col(int col)
+{
+    ensure_init();
+    if (col <= 0) {
+        s_ed.wrap_col = 0;
+    } else {
+        if (col < 20) col = 20;
+        if (col > 500) col = 500;
+        s_ed.wrap_col = col;
+    }
+}
+
+void gt_editor_action_config_wrap(void)
+{
+    ensure_init();
+    if (!stdscr) {
+        return;
+    }
+
+    bool wrap_enabled = (s_ed.wrap_col > 0);
+    char col_buf[16];
+    snprintf(col_buf, sizeof(col_buf), "%d", (s_ed.wrap_col > 0) ? s_ed.wrap_col : 78);
+
+    int win_w = (COLS > 56) ? 54 : (COLS - 2);
+    int win_h = 10;
+    int win_x = (COLS - win_w) / 2;
+    int win_y = (LINES - win_h) / 2;
+    int colon_x = win_x + 15;
+    int field_x = colon_x + 2;
+    int field_w = win_w - (field_x - win_x) - 3;
+
+    /* Focus stops: 0 = Checkbox, 1 = Wrap Column, 2 = [ OK ], 3 = [ Cancel ] */
+    int focus = 0;
+    bool confirmed = false;
+
+    curs_set(0);
+    while (1) {
+        ui_draw_framed_box(win_y, win_x, win_h, win_w, " Text Wrapping (Ctrl+W) ", true);
+
+        ui_draw_field_label(win_y + 2, colon_x, "Auto-Wrap");
+        ui_draw_checkbox(win_y + 2, field_x, field_w,
+                         wrap_enabled ? "Enabled (wrap lines)" : "Disabled (no wrap)",
+                         wrap_enabled, focus == 0);
+
+        ui_draw_field_label(win_y + 4, colon_x, "Wrap Column");
+        ui_draw_text_field(win_y + 4, field_x, field_w,
+                           wrap_enabled ? col_buf : "(off)",
+                           focus == 1, false);
+
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_WINDOW));
+        mvaddstr(win_y + 6, win_x + 3, "Default: 78 cols (20..500, or uncheck to turn off)");
+
+        int btn_y = win_y + win_h - 2;
+        int ok_x = 0, ca_x = 0;
+        ui_draw_ok_cancel_buttons(btn_y, win_x, win_w, NULL, NULL,
+                                  (focus == 2) ? 0 : ((focus == 3) ? 1 : -1),
+                                  &ok_x, &ca_x);
+        attrset(COLOR_PAIR(UI_COLOR_PAIR_DEFAULT));
+        refresh();
+
+        int ch = getch();
+        if (ch == 27) break;
+        if (ch == '\t') {
+            focus = (focus + 1) % 4;
+            if (!wrap_enabled && focus == 1) focus = 2;
+            continue;
+        }
+        if (ch == KEY_BTAB) {
+            focus = (focus + 3) % 4;
+            if (!wrap_enabled && focus == 1) focus = 0;
+            continue;
+        }
+        if (ch == KEY_MOUSE) {
+            MEVENT mev;
+            if (getmouse(&mev) == OK &&
+                (mev.bstate & (BUTTON1_CLICKED | BUTTON1_PRESSED | BUTTON1_DOUBLE_CLICKED))) {
+                if (mev.y == win_y + 2) {
+                    focus = 0;
+                    wrap_enabled = !wrap_enabled;
+                } else if (mev.y == win_y + 4 && wrap_enabled) {
+                    focus = 1;
+                } else if (mev.y == btn_y) {
+                    if (mev.x >= ok_x && mev.x < ok_x + 12) { confirmed = true; break; }
+                    if (mev.x >= ca_x && mev.x < ca_x + 12) break;
+                }
+            }
+            continue;
+        }
+
+        if (focus == 0) {
+            if (ch == ' ') {
+                wrap_enabled = !wrap_enabled;
+            } else if (ch == KEY_DOWN || ch == '\n' || ch == '\r' || ch == KEY_ENTER) {
+                focus = wrap_enabled ? 1 : 2;
+            }
+        } else if (focus == 1) {
+            size_t len = strlen(col_buf);
+            if (ch == KEY_BACKSPACE || ch == 127 || ch == 8) {
+                if (len > 0) col_buf[len - 1] = '\0';
+            } else if (ch == KEY_UP) {
+                focus = 0;
+            } else if (ch == KEY_DOWN) {
+                focus = 2;
+            } else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) {
+                confirmed = true;
+                break;
+            } else if (ch >= '0' && ch <= '9' && len + 1 < sizeof(col_buf)) {
+                col_buf[len] = (char)ch;
+                col_buf[len + 1] = '\0';
+            }
+        } else if (focus == 2) {
+            if (ch == KEY_LEFT || ch == KEY_UP) focus = wrap_enabled ? 1 : 0;
+            else if (ch == KEY_RIGHT) focus = 3;
+            else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER || ch == ' ') {
+                confirmed = true;
+                break;
+            }
+        } else if (focus == 3) {
+            if (ch == KEY_LEFT) focus = 2;
+            else if (ch == KEY_UP) focus = wrap_enabled ? 1 : 0;
+            else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER || ch == ' ') {
+                break;
+            }
+        }
+    }
+
+    if (confirmed) {
+        int parsed = atoi(col_buf);
+        if (!wrap_enabled || parsed <= 0) {
+            gt_editor_set_wrap_col(0);
+            ui_status_set(UI_STATUS_INFO, "Text wrapping disabled (Ctrl+W to configure).");
+        } else {
+            gt_editor_set_wrap_col(parsed);
+            ui_status_set(UI_STATUS_SUCCESS,
+                          "Text wrapping set to %d columns (Ctrl+W to configure).",
+                          s_ed.wrap_col);
+        }
     }
 }
 
@@ -801,19 +949,25 @@ static bool is_pos_selected(int row, size_t byte_idx)
     return false;
 }
 
-static bool copy_selection_to_clipboard(void)
+static void insert_multiline_at_cursor(const char *str);
+static bool delete_selection(void);
+
+char *gt_editor_get_selected_text(size_t *out_len)
 {
-    if (!s_ed.has_selection) return false;
+    if (out_len) *out_len = 0;
+    ensure_init();
+    if (!s_ed.has_selection) return NULL;
+
     int r1, r2;
     size_t c1, c2;
     normalize_selection(&r1, &c1, &r2, &c2);
-    if (r1 == r2 && c1 == c2) return false;
+    if (r1 == r2 && c1 == c2) return NULL;
 
     size_t total = 0;
     if (r1 == r2) {
         total = c2 - c1;
     } else {
-        total = strlen(s_ed.lines[r1]) - c1 + 1; /* + '\n' */
+        total = strlen(s_ed.lines[r1]) - c1 + 1;
         for (int r = r1 + 1; r < r2; r++) {
             total += strlen(s_ed.lines[r]) + 1;
         }
@@ -821,7 +975,7 @@ static bool copy_selection_to_clipboard(void)
     }
 
     char *buf = (char *)malloc(total + 1);
-    if (!buf) return false;
+    if (!buf) return NULL;
 
     size_t pos = 0;
     if (r1 == r2) {
@@ -844,7 +998,32 @@ static bool copy_selection_to_clipboard(void)
         pos += c2;
     }
     buf[pos] = '\0';
+    if (out_len) *out_len = pos;
+    return buf;
+}
 
+bool gt_editor_replace_selection(const char *text, size_t len)
+{
+    ensure_init();
+    if (!s_ed.has_selection) return false;
+    if (!delete_selection()) return false;
+
+    if (text && len > 0) {
+        char *tmp = (char *)malloc(len + 1);
+        if (!tmp) return false;
+        memcpy(tmp, text, len);
+        tmp[len] = '\0';
+        insert_multiline_at_cursor(tmp);
+        free(tmp);
+    }
+    s_ed.is_modified = true;
+    return true;
+}
+
+static bool copy_selection_to_clipboard(void)
+{
+    char *buf = gt_editor_get_selected_text(NULL);
+    if (!buf) return false;
     free(s_ed.clipboard);
     s_ed.clipboard = buf;
     return true;
@@ -1482,8 +1661,9 @@ static void get_editor_viewport(const ui_layout_t *layout,
     int w   = layout->cols;
 
     int gutter = layout->is_full_featured ? 6 : 0; /* "1234│ " */
-    int text_y = top + 1;
-    int text_h = h - 2; /* Top border + bottom action bar */
+    bool show_ruler = (h >= 6);
+    int text_y = top + 1 + (show_ruler ? 1 : 0);
+    int text_h = h - 2 - (show_ruler ? 1 : 0); /* Top border + optional ruler + bottom bar */
     if (text_h < 1) text_h = 1;
 
     int text_x = 1 + gutter;
@@ -1556,15 +1736,21 @@ void gt_editor_render(const ui_layout_t *layout)
              fname, s_ed.is_modified ? " [*]" : "");
     ui_draw_framed_box(top, 0, h, w, title_buf, true);
 
-    /* Right-aligned cursor ruler & format badge on top border */
+    /* Right-aligned cursor ruler & format/wrap badge on top border */
     if (layout->is_full_featured) {
         int disp_col = byte_to_display_col(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte) + 1;
-        char pos_badge[64];
-        snprintf(pos_badge, sizeof(pos_badge), " [%s] Ln %d/%d, Col %d ",
-                 s_ed.markdown_mode ? "MD" : "TXT",
+        char wrap_tag[16];
+        if (s_ed.wrap_col > 0) {
+            snprintf(wrap_tag, sizeof(wrap_tag), "W:%d", s_ed.wrap_col);
+        } else {
+            snprintf(wrap_tag, sizeof(wrap_tag), "W:OFF");
+        }
+        char pos_badge[80];
+        snprintf(pos_badge, sizeof(pos_badge), " [%s %s] Ln %d/%d, Col %d ",
+                 s_ed.markdown_mode ? "MD" : "TXT", wrap_tag,
                  s_ed.cur_row + 1, s_ed.line_count, disp_col);
         int bx = w - (int)strlen(pos_badge) - 2;
-        if (bx > 36) {
+        if (bx > 30) {
             attrset(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
             mvaddstr(top, bx, pos_badge);
         }
@@ -1572,6 +1758,61 @@ void gt_editor_render(const ui_layout_t *layout)
 
     int text_y, text_x, text_h, text_w, gutter_w;
     get_editor_viewport(layout, &text_y, &text_x, &text_h, &text_w, &gutter_w);
+
+    /* 1b. Draw Column Ruler row directly above the text viewport */
+    if (h >= 6) {
+        int ruler_y = top + 1;
+        int cur_disp_col = byte_to_display_col(s_ed.lines[s_ed.cur_row], s_ed.cur_col_byte);
+
+        if (gutter_w > 0) {
+            attrset(COLOR_PAIR(UI_COLOR_PAIR_BORDER));
+            mvaddstr(ruler_y, 1, " Col ");
+            addch(ACS_VLINE);
+        }
+
+        /* Build base ruler string ("....+...10....+...20...") */
+        char *rbuf = (char *)malloc((size_t)text_w + 1);
+        if (rbuf) {
+            for (int i = 0; i < text_w; i++) {
+                int col1 = s_ed.scroll_col + i + 1;
+                if (col1 % 10 == 0) {
+                    rbuf[i] = '|';
+                } else if (col1 % 5 == 0) {
+                    rbuf[i] = '+';
+                } else {
+                    rbuf[i] = '.';
+                }
+            }
+            /* Overlay 10-column numbers (10, 20, ..., 70, 80, ...) */
+            for (int i = 0; i < text_w; i++) {
+                int col1 = s_ed.scroll_col + i + 1;
+                if (col1 % 10 == 0) {
+                    char num[16];
+                    int nlen = snprintf(num, sizeof(num), "%d", col1);
+                    int start = i - nlen + 1;
+                    if (start >= 0 && start + nlen <= text_w) {
+                        memcpy(rbuf + start, num, (size_t)nlen);
+                    }
+                }
+            }
+
+            move(ruler_y, text_x);
+            for (int i = 0; i < text_w; i++) {
+                int col1 = s_ed.scroll_col + i + 1;
+                char ch_out = rbuf[i];
+                if (col1 == cur_disp_col + 1) {
+                    attrset(COLOR_PAIR(UI_COLOR_PAIR_TITLE) | A_BOLD);
+                } else if (s_ed.wrap_col > 0 && col1 == s_ed.wrap_col) {
+                    attrset(COLOR_PAIR(UI_COLOR_PAIR_BORDER_ACTIVE) | A_BOLD);
+                    ch_out = 'v';
+                } else {
+                    attrset(COLOR_PAIR(UI_COLOR_PAIR_BORDER));
+                }
+                addch((unsigned char)ch_out);
+            }
+            free(rbuf);
+        }
+    }
 
     /* 2. Track code-fence state from top of document up to scroll_row */
     bool in_fence = false;
@@ -1719,6 +1960,75 @@ void gt_editor_place_cursor(const ui_layout_t *layout)
  * Keyboard & Mouse Input Handling
  * ========================================================================== */
 
+/**
+ * @brief Word-wrap the current line whenever its display width exceeds s_ed.wrap_col.
+ */
+static void auto_wrap_current_line(void)
+{
+    if (s_ed.wrap_col <= 0) {
+        return;
+    }
+
+    for (int iter = 0; iter < 16; iter++) {
+        char *line = s_ed.lines[s_ed.cur_row];
+        size_t len = strlen(line);
+        if (strncmp(line, "-----BEGIN PGP ", 15) == 0 ||
+            strncmp(line, "-----END PGP ", 13) == 0) {
+            break;
+        }
+        int line_cols = byte_to_display_col(line, len);
+        if (line_cols <= s_ed.wrap_col) {
+            break;
+        }
+
+        size_t limit_byte = display_col_to_byte(line, s_ed.wrap_col);
+        if (limit_byte == 0 || limit_byte >= len) {
+            break;
+        }
+
+        /* Prefer breaking at the last whitespace at or before wrap_col */
+        size_t break_pos = 0;
+        for (size_t i = limit_byte; i > 0; i--) {
+            if (line[i] == ' ' || line[i] == '\t') {
+                break_pos = i;
+                break;
+            }
+        }
+
+        if (break_pos > 0) {
+            const char *tail = line + break_pos + 1;
+            size_t tail_len = len - (break_pos + 1);
+            if (!insert_line_at(s_ed.cur_row + 1, tail, tail_len)) {
+                break;
+            }
+            s_ed.lines[s_ed.cur_row][break_pos] = '\0';
+            if (s_ed.cur_col_byte > break_pos) {
+                s_ed.cur_col_byte -= (break_pos + 1);
+                s_ed.cur_row++;
+            } else if (s_ed.cur_col_byte == break_pos) {
+                s_ed.cur_col_byte = 0;
+                s_ed.cur_row++;
+            } else {
+                break;
+            }
+        } else {
+            /* Single unbroken word longer than wrap_col: hard-wrap at codepoint boundary */
+            const char *tail = line + limit_byte;
+            size_t tail_len = len - limit_byte;
+            if (!insert_line_at(s_ed.cur_row + 1, tail, tail_len)) {
+                break;
+            }
+            s_ed.lines[s_ed.cur_row][limit_byte] = '\0';
+            if (s_ed.cur_col_byte > limit_byte) {
+                s_ed.cur_col_byte -= limit_byte;
+                s_ed.cur_row++;
+            } else {
+                break;
+            }
+        }
+    }
+}
+
 bool gt_editor_handle_key(int ch)
 {
     if (!s_ed.is_open) {
@@ -1762,6 +2072,9 @@ bool gt_editor_handle_key(int ch)
             return true;
         case 12: /* Ctrl+L: Toggle .txt / .md format mode */
             gt_editor_toggle_markdown_mode();
+            return true;
+        case 23: /* Ctrl+W: Configure text wrapping column / toggle wrap */
+            gt_editor_action_config_wrap();
             return true;
         case 18: /* Ctrl+R: Encrypt Message */
             gt_crypto_action_encrypt();
@@ -2003,6 +2316,7 @@ bool gt_editor_handle_key(int ch)
         if (insert_bytes_in_line(s_ed.cur_row, s_ed.cur_col_byte, &c, 1)) {
             s_ed.cur_col_byte++;
             s_ed.is_modified = true;
+            auto_wrap_current_line();
         }
         return true;
     }
@@ -2031,6 +2345,7 @@ bool gt_editor_handle_key(int ch)
         if (insert_bytes_in_line(s_ed.cur_row, s_ed.cur_col_byte, utf8_buf, (size_t)got)) {
             s_ed.cur_col_byte += (size_t)got;
             s_ed.is_modified = true;
+            auto_wrap_current_line();
         }
         return true;
     }
