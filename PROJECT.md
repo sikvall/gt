@@ -185,7 +185,36 @@ The following remaining improvements are queued for future milestones:
 ### 2. Editor & UX Enhancements
 - **In-Editor Search (`Ctrl+F`) & Status Metrics**: Add incremental find in the editor and display selection byte/character count in the editor header bar.
 
-### 3. Reliability, i18n & Developer Tooling
+### 3. Kleopatra-Inspired GPG Capabilities (Backlog)
+High-value GnuPG features found in Kleopatra that fit naturally into a fast terminal TUI and reinforce `gt`'s educational CLI goal:
+- **WKD (Web Key Directory) & Keyring Refresh**:
+  - Look up and fetch public keys directly by email address via WKD (`gpg --locate-external-keys --auto-key-locate clear,wkd,nodefault <email>`).
+  - Publish public keys to a keyserver (`--send-keys`), fetch by Key ID/fingerprint (`--recv-keys`), and **Refresh Keyring** (`--refresh-keys`) to pull updated expirations and revocations.
+- **Smartcard & Hardware Token Management (YubiKey / Nitrokey)**:
+  - Inspect connected OpenPGP smartcards (`gpg --card-status`): card serial, cardholder, PIN retry counters, and Sign/Encrypt/Auth key slots.
+  - Fetch public key from card URL (`fetch`), change PIN/Admin PIN, and transfer subkeys to card (`keytocard`).
+- **Certifications & Web-of-Trust Inspector**:
+  - List all signatures/certifications on a key (`gpg --list-sigs --with-colons`), distinguishing exportable vs. local-only (`lsign`) and revoked signatures.
+  - Support choosing **Exportable** vs. **Local-only** certification (`--quick-sign-key` vs. `--quick-lsign-key`) and optional certification expiration when signing keys.
+  - Import and apply an existing revocation certificate (`gpg --import <revoke.asc>`) with an explicit irreversible-action warning modal.
+- **Passphrase Management & `gpg-agent` Cache Control**:
+  - **Change Passphrase** on an existing secret key (`gpg --passwd <fpr>`).
+  - **Clear Cached Passphrases / Lock Agent** (`gpgconf --reload gpg-agent`) via a single menu action/hotkey when stepping away from the terminal.
+- **Folder / Archive Encryption & Decryption (`.tar.gpg` / `.tar.asc`)**:
+  - Encrypt/sign an entire directory into a single `.tar.gpg` or `.tar.asc` archive (`tar cf - <dir> | gpg --encrypt ...`), and decrypt + extract archives cleanly.
+- **Checksum File Generation & Verification (`SHA256SUMS` / `SHA512SUMS`)**:
+  - Generate and verify `SHA256SUMS` / `SHA512SUMS` manifests (optionally clearsigned as `SHA256SUMS.asc`) for multi-file integrity workflows.
+- **Import Key from Clipboard & Quick Clipboard Crypto**:
+  - Import an ASCII-armored public/secret key directly from the editor/clipboard (`-----BEGIN PGP PUBLIC KEY BLOCK-----`) without saving it to a temporary file first.
+  - Quick *Decrypt/Verify Clipboard* action for fast copy-paste workflows with email clients and browsers.
+- **Keyring Filter Tabs & Sorting**:
+  - Quick filter views in Key Manager analogous to Kleopatra's tabs (*My Keys*, *Trusted*, *Other*, *Expired/Revoked*) plus column sorting (Name, Email, Created, Expires, Trust).
+- **Offline Verification & Paper Backup Aids**:
+  - Display 4-character grouped fingerprints for easy verbal/key-signing-party verification and optional ASCII QR-code / paperkey-style export for offline backups.
+- **GnuPG Diagnostics & Environment View (`gpgconf`)**:
+  - Built-in diagnostics modal showing `gpg --version`, active `GNUPGHOME`, `gpg-agent` / `pinentry` status, supported ciphers/digests, and `~/.gnupg` permission checks (`0700`).
+
+### 4. Reliability, i18n & Developer Tooling
 - **Subprocess Timeout & Cancellation**: Add a configurable timeout and `Esc` interrupt handling inside `gpg_runner.c`'s `poll()` loop so a stalled `gpg-agent` or unreachable keyserver cannot hang the TUI.
 - **Complete GNU `gettext` Localization (`po/`)**: Wrap remaining UI strings in `_("...")`, add `make update-po` / `xgettext` targets to `Makefile.in`, generate `po/gt.pot`, and add initial translations (e.g., `po/sv.po` for Swedish).
 - **Sanitizer & Static Analysis Targets**: Add `make check-asan` (`-fsanitize=address,undefined`) and optional `cppcheck` / `clang-tidy` targets to `Makefile.in` for continuous memory-safety verification.
